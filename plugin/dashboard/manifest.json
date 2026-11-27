@@ -1,0 +1,12 @@
+{
+  "name": "herpots",
+  "label": "HerPots",
+  "description": "The HerPots companion devices this Hermes knows: board, firmware, last seen, online and battery",
+  "icon": "Cpu",
+  "tab": {
+    "path": "/herpots",
+    "position": "end"
+  },
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}
