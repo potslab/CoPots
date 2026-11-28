@@ -9,6 +9,16 @@
 
 namespace hg::copots {
 
+namespace {
+// The keepalive period: a third of the App's default 20 s heartbeat — the
+// session stays clear of the 3×-heartbeat drop between the phone's bursts.
+constexpr uint32_t kKeepaliveMs = 10000;
+// The appended-chunks cap for the phone's live transcript: the stock Pots
+// caps each chunk at 60 UTF-8 bytes (the App's JSON reader budget), and a
+// spoken utterance stays far below this.
+constexpr size_t kSttCap = 1024;
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // Wire primitives
 
@@ -222,6 +232,12 @@ bool PttBridge::send_text(std::string_view text) {
   Value v;
   if (!hg::json::parse(text, v)) return false;
   const std::string_view type = v["type"].as_string();
+  // The App's Hermes handshake has no stock-Pots counterpart: hello (kilobytes
+  // of caps) would blow the phone's 512-byte TEXT assembly buffer outright
+  // (CoPhoneGatt.kt feed resyncs on want > cap), auth and pong answer messages
+  // the phone never sends. The bridge holds the App's server role: swallow
+  // them instead of putting dead bytes (or a resync) on the air.
+  if (type == "hello" || type == "auth" || type == "pong") return true;
   if (type == "audio.start") {
     if (!listening_) {
       if (!encoder_.begin(16000)) return false;
@@ -330,15 +346,42 @@ void PttBridge::on_tail_delivered(bool ok) {
 
 void PttBridge::on_link_open(bool encrypted) {
   gate_.encrypted = encrypted;
-  // The gate is what it is: the port sets bonded/authed/epoch/phoneId from
-  // its pairing state before calling this. An insecure link stays closed.
-  if (secure() && on_open) on_open();
+  stt_acc_.clear();
+  if (!secure()) return;
+  // The stock Pots speaks no Hermes handshake (no challenge, no welcome), but
+  // the App leaves Phase::Handshake only through its welcome (app.cpp) and
+  // talks only once it is Online and paired (can_talk). The gate proved the
+  // phone; the bridge stands in the server role: the App's hello is swallowed
+  // (send_text) and this synthetic welcome opens the session without waiting
+  // on any reply. poll() keeps it out of the heartbeat drop afterwards.
+  if (on_open) {
+    on_open();
+    app_open_ = true;
+  }
+  if (on_text) on_text(R"({"type":"welcome","paired":true})");
+  rx_seen_ = true;  // stamp the keepalive clock on the first poll
+}
+
+void PttBridge::poll(uint32_t now_ms) {
+  if (!secure() || !app_open_ || !on_text) return;
+  if (rx_seen_) {
+    last_rx_ms_ = now_ms;
+    rx_seen_ = false;
+  }
+  if (now_ms - last_rx_ms_ < kKeepaliveMs) return;
+  last_rx_ms_ = now_ms;
+  // The App answers with a pong; send_text swallows it — the phone's CTRL
+  // PING/PONG stays the phone's own mechanism, nothing rides TEXT.
+  on_text(R"({"type":"ping"})");
 }
 
 void PttBridge::on_link_closed() {
   tail_pending_ = false;  // the leg died: a dead tail never produces a STOP
   close_utterance_state();
   in_stream_ = -1;
+  app_open_ = false;
+  rx_seen_ = false;
+  stt_acc_.clear();
   if (on_closed) on_closed("disconnected");
 }
 
@@ -346,6 +389,9 @@ void PttBridge::forget() {
   tail_pending_ = false;  // the leg died: a dead tail never produces a STOP
   close_utterance_state();
   in_stream_ = -1;
+  app_open_ = false;
+  rx_seen_ = false;
+  stt_acc_.clear();
   gate_ = Gate{};  // every leg of the gate goes down
   if (on_closed) on_closed("forgotten");
 }
@@ -353,20 +399,31 @@ void PttBridge::forget() {
 // phone → App: TEXT JSON translated into the App's own wire.
 void PttBridge::on_link_text(std::string_view payload) {
   if (!secure()) return;  // the gate holds inbound TEXT too
+  rx_seen_ = true;
   Value v;
   if (!hg::json::parse(payload, v) || !on_text) return;
   const std::string_view type = v["type"].as_string();
   if (type == "stt") {
-    // The phone's live transcript of this utterance.
+    // Stock Pots live transcript: {"type":"stt","append":bool,"text":…} — the
+    // utterance arrives in ≤60-byte UTF-8 chunks, append=true on every chunk
+    // after the first (CoPhoneDialog.kt sendStt/bubbleParts; no final flag).
+    // The App's transcript replaces its line wholesale (h_transcript), so the
+    // bridge appends the chunks and mirrors the accumulated text.
+    if (!v["append"].as_bool()) stt_acc_.clear();
+    const std::string_view part = v["text"].as_string();
+    if (stt_acc_.size() + part.size() <= kSttCap) stt_acc_.append(part);
     Value t = Value::object();
     t.set("type", "transcript");
-    t.set("text", v["text"].as_string());
+    t.set("text", stt_acc_);
     on_text(t.dump());
     return;
   }
   if (type == "tts") {
-    const std::string_view phase = v["tts"].as_string();
-    if (phase == "start") {
+    // Stock Pots TTS: {"type":"tts","state":"start"|"sentence_start"|"stop"}
+    // (CoPhoneDialog.kt sendTts*) — the proposal's "phase" key was a guess;
+    // the wire carries "state" (verified against apps/pots 38711d01).
+    const std::string_view state = v["state"].as_string();
+    if (state == "start") {
       // The reply stream opens: the App's audio.start with a stream id of ours.
       in_stream_ = next_in_stream_;
       if (++next_in_stream_ > 250) next_in_stream_ = 1;
@@ -379,7 +436,7 @@ void PttBridge::on_link_text(std::string_view payload) {
       on_text(s.dump());
       return;
     }
-    if (phase == "stop") {
+    if (state == "stop") {
       if (in_stream_ >= 0) {
         Value e = Value::object();
         e.set("type", "audio.end");
@@ -389,7 +446,7 @@ void PttBridge::on_link_text(std::string_view payload) {
       }
       return;
     }
-    return;  // sentence_start and anything else: the App has no such route
+    return;  // sentence_start carries the bubble text: no App route, the stream stays open
   }
   // audio.start/audio.end from the phone's own CoPots mode rides the App's
   // wire verbatim; the bridge tracks the stream id for the binary framing.
@@ -413,6 +470,7 @@ void PttBridge::deliver_inbound_audio(const uint8_t* packet, size_t len) {
 
 void PttBridge::on_link_audio(const uint8_t* packet, size_t len) {
   if (!secure()) return;  // no audio before the gate opens (plan D2, review focus 1)
+  rx_seen_ = true;
   deliver_inbound_audio(packet, len);
 }
 

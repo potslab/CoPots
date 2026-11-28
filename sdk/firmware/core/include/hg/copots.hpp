@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -220,6 +221,11 @@ class PttBridge final : public Transport {
   // Forgetting the phone: the gate closes, the keys are gone (the port
   // clears its own NVS bond after calling this).
   void forget();
+  // Keepalive, called from the port's tick. The App drops a session after
+  // 3×heartbeat of silence (app.cpp) and the stock Pots pings nobody, so the
+  // bridge stands in the server role: a TEXT ping the App answers with a pong
+  // the bridge swallows (send_text). No-op while the session is closed.
+  void poll(uint32_t now_ms);
 
   // --- Deliveries to the App (the port wires these once) -------------------
   std::function<void()> on_open;                              // App::on_transport_open
@@ -256,6 +262,12 @@ class PttBridge final : public Transport {
   uint8_t next_in_stream_ = 1;
 
   std::vector<uint8_t> buf_;  // scratch for framed writes
+
+  // The stock-Pots session (the bridge holds the App's server role).
+  bool app_open_ = false;      // on_open ran with the gate open
+  bool rx_seen_ = false;       // phone traffic since the last keepalive stamp
+  uint32_t last_rx_ms_ = 0;    // the poll clock of that stamp
+  std::string stt_acc_;        // the appended chunks of the phone's live transcript
 };
 
 }  // namespace hg::copots

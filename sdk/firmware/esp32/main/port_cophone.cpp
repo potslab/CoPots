@@ -111,7 +111,7 @@ void host_task(void*) {
 }
 
 void host_sync_cb() {
-  ble_store_config_init();  // host-side bond storage (Just Works pairing)
+  ble_store_config_init();  // host-side bond store (SMP bonds)
   s_host_up = true;
 }
 
@@ -176,6 +176,24 @@ int gap_event_cb(ble_gap_event* ev, void*) {
                  d.sec_state.authenticated, d.sec_state.encrypted);
       }
       return post_link(e);
+    }
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+      // Numeric comparison of the LE Secure Connections pairing (DISPLAY_YESNO
+      // ↔ the phone's DisplayYesNo). The number the stack computed is logged
+      // for the bench log; the on-screen human check is the app-level SAS
+      // code, so the comparison itself is accepted here.
+      if (ev->passkey.params.action != BLE_SM_IOACT_NUMCMP) {
+        ESP_LOGW(TAG, "passkey action %u not supported: pairing stalls, link drops",
+                 ev->passkey.params.action);
+        return 0;
+      }
+      ESP_LOGI(TAG, "SC numeric comparison: %06" PRIu32 " (accepted; SAS is the app-level check)",
+               ev->passkey.params.numcmp);
+      ble_sm_io io{};
+      io.action = BLE_SM_IOACT_NUMCMP;
+      io.numcmp_accept = 1;
+      ble_sm_inject_io(ev->passkey.conn_handle, &io);
+      return 0;
     }
     case BLE_GAP_EVENT_NOTIFY_RX: {
       uint8_t buf[512];
@@ -354,10 +372,17 @@ void CoPhoneLink::start_nimble() {
   ble_hs_cfg.sync_cb = host_sync_cb;
   ble_hs_cfg.reset_cb = host_reset_cb;
   // SMP (capabilities.md решение 1): bonded, MITM-protected, LE Secure
-  // Connections preferred. The cube shows the SAS code (DISP_ONLY); kEncrypted
-  // additionally demands sec_state.authenticated on ENC_CHANGE, so a Just
-  // Works downgrade can never open the gate — the link drops instead.
-  ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_ONLY;
+  // Connections preferred. The gate's `encrypted` additionally demands
+  // sec_state.authenticated on ENC_CHANGE, so a Just Works downgrade can
+  // never open the gate — the link drops instead.
+  // IO capability: the stock peer is an Android phone (DisplayYesNo). With
+  // DISPLAY_ONLY the MITM-required pairing would land on Just Works —
+  // unauthenticated, and the gate could never open. DISPLAY_YESNO keeps LE
+  // Secure Connections numeric comparison available (the PASSKEY_ACTION
+  // event below auto-accepts it); the on-screen human check stays the
+  // app-level SAS code (the reference mechanism, the cube prints it during
+  // pairing) — the link is still authenticated SC, no downgrade.
+  ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_YESNO;
   ble_hs_cfg.sm_bonding = 1;
   ble_hs_cfg.sm_mitm = 1;
   ble_hs_cfg.sm_sc = 1;
@@ -423,6 +448,10 @@ void CoPhoneLink::tick(uint32_t now) {
     return;
   }
   if (!enabled_) return;
+
+  // The App's keepalive runs here: without it the stock phone's silence
+  // (nothing between dialogs) drops the session after 3×heartbeat.
+  if (app_open_) bridge_->poll(now);
 
   if (pairing_ && now > pairing_until_ms_) {
     pairing_ = false;

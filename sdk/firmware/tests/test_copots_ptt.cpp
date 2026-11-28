@@ -153,6 +153,11 @@ struct Rig {
   hg::Hal h = hg::Hal();
   std::optional<hg::App> app;
 
+  // What the bridge delivered to the App, in order, and how many binary audio
+  // frames landed — the stock-Pots translation tests assert on these.
+  std::vector<std::string> app_text;
+  size_t app_audio_frames = 0;
+
   static hg::DeviceProfile profile() {
     hg::DeviceProfile p;
     p.board = "copots-test";
@@ -171,8 +176,14 @@ struct Rig {
     h.speaker = &hal;
     // The port's deliveries, wired like port_cophone would.
     bridge.on_open = [this] { app->on_transport_open(); };
-    bridge.on_text = [this](std::string_view t) { app->on_transport_text(t); };
-    bridge.on_binary = [this](const uint8_t* d, size_t n) { app->on_transport_binary(d, n); };
+    bridge.on_text = [this](std::string_view t) {
+      app_text.push_back(std::string(t));
+      app->on_transport_text(t);
+    };
+    bridge.on_binary = [this](const uint8_t* d, size_t n) {
+      ++app_audio_frames;
+      app->on_transport_binary(d, n);
+    };
     bridge.on_closed = [this](std::string_view r) { app->on_transport_closed(r); };
     app.emplace(h, profile());
     app->begin();
@@ -196,6 +207,7 @@ struct Rig {
   void advance(uint32_t ms) {
     for (uint32_t t = 0; t < ms; t += 10) {
       hal.clock += 10;
+      bridge.poll(hal.clock);  // the port's tick calls poll the same way
       app->tick();
     }
   }
@@ -538,6 +550,99 @@ TEST("copots: audio.start, packets and audio.end play through the app") {
   r.bridge.on_link_text(R"({"type":"audio.end","stream":7})");
   r.advance(100);
   CHECK(!r.hal.spk_open);
+}
+
+// --- stock Pots (apps/pots 38711d01): the wire as the phone actually speaks it --
+
+TEST("copots: the bridge brings the App online without a Hermes handshake") {
+  // The stock Pots sends no challenge and no welcome (CoPhoneGatt.kt /
+  // CompanionController.kt: the only CTRL the phone emits are pairing/auth
+  // answers and PONG). The bridge injects the welcome itself once the gate is
+  // open, so the App reaches Online paired — can_talk — with nothing to wait for.
+  Rig r;
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  bool welcome = false;
+  for (const std::string& t : r.app_text) welcome = welcome || t.find("\"welcome\"") != std::string::npos;
+  CHECK(welcome);
+  // The App's hello was swallowed: nothing rode TEXT (hello would also blow
+  // the phone's 512-byte TEXT assembly buffer — CoPhoneGatt.kt feed resyncs).
+  for (const MockLink::Write& w : r.link.writes) CHECK(std::strcmp(w.what, "TEXT") != 0);
+  // The keepalive: over a minute of phone silence (3× the default 20 s
+  // heartbeat — the drop window) the session stays online on the bridge pings.
+  r.advance(65000);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  bool pinged = false;
+  for (const std::string& t : r.app_text) pinged = pinged || t.find("\"ping\"") != std::string::npos;
+  CHECK(pinged);
+  // The App's pong answers never left for the phone either.
+  for (const MockLink::Write& w : r.link.writes) CHECK(std::strcmp(w.what, "TEXT") != 0);
+}
+
+TEST("copots: stock Pots tts.state opens the reply stream and sentence_start does not close it") {
+  // The phone's exact messages (CoPhoneDialog.kt sendTts*):
+  // {"type":"tts","state":"start"} … {"type":"tts","state":"sentence_start",
+  // "text":" …"} per sentence … {"type":"tts","state":"stop"}.
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.app_text.clear();
+  r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
+  CHECK_EQ(r.app_text.size(), size_t(1));
+  CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text.back().find("\"format\":\"opus\"") != std::string::npos);
+  const uint8_t packet[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  r.bridge.on_link_audio(packet, sizeof(packet));
+  CHECK_EQ(r.app_audio_frames, size_t(1));  // the stream is open: the packet lands
+  const size_t before = r.app_text.size();
+  r.bridge.on_link_text(R"({"type":"tts","state":"sentence_start","text":" Привет"})");
+  CHECK_EQ(r.app_text.size(), before);  // no App route: the stream stays open
+  r.bridge.on_link_audio(packet, sizeof(packet));
+  CHECK_EQ(r.app_audio_frames, size_t(2));
+  r.bridge.on_link_text(R"({"type":"tts","state":"stop"})");
+  CHECK_EQ(r.app_text.size(), before + 1);
+  CHECK(r.app_text.back().find("\"audio.end\"") != std::string::npos);
+  r.bridge.on_link_audio(packet, sizeof(packet));
+  CHECK_EQ(r.app_audio_frames, size_t(2));  // the stream closed: no packet after stop
+}
+
+TEST("copots: stock Pots stt chunks append into one transcript") {
+  // The phone's utterance arrives chunked: {"type":"stt","append":false,
+  // "text":"Привет, "} then {"type":"stt","append":true,"text":"друг"} — each
+  // chunk ≤60 UTF-8 bytes (CoPhoneDialog.kt bubbleParts), no final flag.
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.app_text.clear();
+  r.bridge.on_link_text(R"({"type":"stt","append":false,"text":"Привет, "})");
+  CHECK_EQ(r.app_text.size(), size_t(1));
+  CHECK(r.app_text.back().find("Привет, ") != std::string::npos);
+  r.bridge.on_link_text(R"({"type":"stt","append":true,"text":"друг"})");
+  CHECK_EQ(r.app_text.size(), size_t(2));
+  CHECK(r.app_text.back().find("Привет, друг") != std::string::npos);
+  // A fresh utterance restarts: append=false clears the accumulator.
+  r.bridge.on_link_text(R"({"type":"stt","append":false,"text":"Ещё раз"})");
+  CHECK(r.app_text.back().find("Ещё раз") != std::string::npos);
+  CHECK(r.app_text.back().find("Привет") == std::string::npos);
+}
+
+TEST("copots: neither an oversized nor an empty inbound packet reaches the App") {
+  // The AUDIO slot is 200 bytes (contract proposal §5); the phone sends one
+  // self-contained packet per notify (CoPhoneGatt.kt) — anything longer is
+  // not our Opus and never crosses the bridge.
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
+  const uint8_t packet[200] = {0};
+  r.bridge.on_link_audio(packet, sizeof(packet));
+  CHECK_EQ(r.app_audio_frames, size_t(1));  // the boundary: exactly 200 lands
+  uint8_t big[201] = {0};
+  r.bridge.on_link_audio(big, sizeof(big));
+  CHECK_EQ(r.app_audio_frames, size_t(1));
+  r.bridge.on_link_audio(packet, 0);
+  CHECK_EQ(r.app_audio_frames, size_t(1));
 }
 
 // --- framing and key schedule --------------------------------------------------

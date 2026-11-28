@@ -40,6 +40,17 @@ if(HG_BUILD_TESTS)
   target_link_libraries(hg_copots_tests PRIVATE hg_core)
   add_test(NAME hg_copots_tests COMMAND hg_copots_tests)
 
+  # The real libopus of this host (when present): the wire-level codec claims
+  # checked against the same upstream library the firmware links
+  # (sh123/esp32_opus). The phone-BLE path is NOT covered here — that needs
+  # the bench (a real handset), never a host test.
+  find_library(HG_HOST_OPUS NAMES opus)
+  if(HG_HOST_OPUS)
+    add_executable(hg_copots_codec_tests tests/main.cpp tests/test_copots_codec.cpp)
+    target_link_libraries(hg_copots_codec_tests PRIVATE hg_core ${HG_HOST_OPUS})
+    add_test(NAME hg_copots_codec_tests COMMAND hg_copots_codec_tests)
+  endif()
+
   # Compile the real board factory: source-pattern checks cannot catch a
   # missing color-order setting inherited from LcdConfig's default.
   add_executable(hg_cores3_board_tests tests/main.cpp tests/test_cores3_board.cpp esp32/main/board.cpp)
