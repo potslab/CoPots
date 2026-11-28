@@ -16,6 +16,7 @@
 #include "host/ble_hs.h"
 #include "host/ble_hs_adv.h"
 #include "host/ble_hs_mbuf.h"
+#include "host/ble_store.h"
 #include "host/ble_uuid.h"
 #include "hg/x25519.hpp"
 #include "nimble/nimble_port.h"
@@ -59,6 +60,9 @@ constexpr uint32_t kPairWindowMs = 120000;  // the reference pairing timeout
 // The cube has one radio: the NimBLE callbacks talk to this one link.
 CoPhoneLink* s_link = nullptr;
 std::atomic<bool> s_host_up{false};
+// The SC gate state lives in the host task only: every input (CONNECT,
+// PASSKEY_ACTION) and its consumer (ENC_CHANGE) run in gap_event_cb.
+hg::copots::ScGate s_sc_gate;
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -125,6 +129,7 @@ int gap_event_cb(ble_gap_event* ev, void*) {
   CopotsLinkEvent e;
   switch (ev->type) {
     case BLE_GAP_EVENT_CONNECT:
+      if (ev->connect.status == 0) s_sc_gate.begin_leg();  // a fresh leg: pairing evidence resets
       e.conn = ev->connect.conn_handle;
       if (ev->connect.status == 0) {
         e.kind = CopotsLinkEvent::kConnected;
@@ -159,22 +164,32 @@ int gap_event_cb(ble_gap_event* ev, void*) {
       return post_link(e);
     case BLE_GAP_EVENT_ENC_CHANGE: {
       // capabilities.md решение 1: the gate's `encrypted` is authenticated
-      // encryption only. The SMP config below (sm_sc=1, sm_mitm=1) never
-      // offers Just Works; a pairing that still ends unauthenticated (or
-      // fails) is reported as kEncFailed — the app thread drops the link and
-      // the voice stays closed. NimBLE exposes no per-connection SC flag (the
-      // legacy-authenticated residual is contract-proposal §9.7).
+      // encryption only — and the SC gate (hg::copots::ScGate) holds the SC
+      // side. The stack checks sc_only only in the slave PAIR_REQ branch
+      // (ble_sm.c:2042/2048); the master branch (pair_rsp_rx:2117) checks just
+      // the key size, and ENC_RESTORE (1326) restores a legacy bond without
+      // any SC check. The gate decides from the pairing evidence this leg
+      // produced (PASSKEY_ACTION) and the bond record's SC flag
+      // (ble_store_value_sec.sc, ble_sm.c:688–690); a failed check reports
+      // kEncFailed — the app thread drops the link, the voice stays closed.
       ble_gap_conn_desc d;
       if (ble_gap_conn_find(ev->enc_change.conn_handle, &d) != 0) return 0;
+      ble_store_key_sec key{};
+      key.peer_addr = d.peer_id_addr;
+      ble_store_value_sec sec{};
+      const bool sc_ok =
+          s_sc_gate.allows(ble_store_read_peer_sec(&key, &sec) == 0 && sec.sc);
       e.conn = ev->enc_change.conn_handle;
-      if (ev->enc_change.status == 0 && d.sec_state.encrypted && d.sec_state.authenticated) {
+      if (ev->enc_change.status == 0 && sc_ok && d.sec_state.encrypted && d.sec_state.authenticated) {
         e.kind = CopotsLinkEvent::kEncrypted;
       } else {
         e.kind = CopotsLinkEvent::kEncFailed;
         e.a = static_cast<uint16_t>(ev->enc_change.status);
-        ESP_LOGW(TAG, "encryption %s (status %d, authenticated %d, encrypted %d): voice stays closed",
-                 ev->enc_change.status == 0 ? "unauthenticated" : "failed", ev->enc_change.status,
-                 d.sec_state.authenticated, d.sec_state.encrypted);
+        ESP_LOGW(TAG, "encryption %s (status %d, authenticated %d, encrypted %d, sc %d): voice stays closed",
+                 ev->enc_change.status == 0 ? (sc_ok ? "unauthenticated" : "not secure connections")
+                                            : "failed",
+                 ev->enc_change.status, d.sec_state.authenticated, d.sec_state.encrypted,
+                 static_cast<int>(sc_ok));
       }
       return post_link(e);
     }
@@ -182,6 +197,15 @@ int gap_event_cb(ble_gap_event* ev, void*) {
       // Numeric comparison of the LE Secure Connections pairing (DISPLAY_YESNO
       // ↔ the phone's DisplayYesNo). The cube accepts the stack event here;
       // the user confirms the app-level SAS shown on the pairing screen.
+      // Either way the action is pairing evidence for the SC gate (ENC_CHANGE):
+      // NUMCMP and SC OOB are SC-only methods; a legacy MITM pairing asks for
+      // the passkey instead.
+      if (ev->passkey.params.action == BLE_SM_IOACT_NUMCMP ||
+          ev->passkey.params.action == BLE_SM_IOACT_OOB_SC) {
+        s_sc_gate.see_numcmp();
+      } else {
+        s_sc_gate.see_legacy_io();
+      }
       if (ev->passkey.params.action != BLE_SM_IOACT_NUMCMP) {
         ESP_LOGW(TAG, "passkey action %u not supported: pairing stalls, link drops",
                  ev->passkey.params.action);
@@ -358,6 +382,12 @@ bool CoPhoneLink::start_pairing() {
   return true;
 }
 
+// The App closed the session: the leg dies for real — ble_gap_terminate, not
+// just the gate (the D5 blocker: on_closed alone left the BLE session up; the
+// only on_closed handler was App state). drop_link reports the drop and
+// returns to Idle; the dial policy re-arms from there.
+void CoPhoneLink::teardown() { drop_link("app closed"); }
+
 // The pairing window closed without a bond (expiry, link drop, forget, copots
 // off): the App's pairing screen goes with it, its code cleared with the
 // screen. A successful pair never reaches here — the App learns that result
@@ -410,6 +440,12 @@ void CoPhoneLink::start_nimble() {
   // Connections preferred. The gate's `encrypted` additionally demands
   // sec_state.authenticated on ENC_CHANGE, so a Just Works downgrade can
   // never open the gate — the link drops instead.
+  // CONFIG_BT_NIMBLE_SM_LEGACY=n: legacy pairing is refused by the stack in
+  // both roles (ble_sm.c verify_auth_requirements, PAIR_REQ 2042 and
+  // PAIR_RSP 2123) — SC_ONLY=1 alone covers only the slave branch. What the
+  // config can't cover, the runtime SC gate finishes: bond-restore
+  // (ENC_RESTORE:1326 checks no SC) is decided by hg::copots::ScGate in
+  // ENC_CHANGE, from the pairing evidence and the bond record's SC flag.
   // IO capability: the stock peer is an Android phone (DisplayYesNo). With
   // DISPLAY_ONLY the MITM-required pairing would land on Just Works —
   // unauthenticated, and the gate could never open. DISPLAY_YESNO keeps LE

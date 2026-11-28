@@ -205,8 +205,11 @@ void PttBridge::connect(const std::string& url, const std::string& subprotocol) 
 }
 
 void PttBridge::close() {
-  // The App wants the link gone; the port tears the BLE connection down
-  // from the closed callback.
+  // The App wants the link gone: the port terminates the GATT connection
+  // (teardown → drop_link → on_link_closed before this "closed" reaches the
+  // App) — a closed session leaves no live BLE leg behind. The port re-dials
+  // on its own policy from Idle.
+  link_.teardown();
   if (on_closed) on_closed("closed");
 }
 

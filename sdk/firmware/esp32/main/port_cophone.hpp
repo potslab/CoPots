@@ -118,6 +118,7 @@ class CoPhoneLink final : public hg::copots::Link {
   bool write_text(std::string_view payload) override;
   bool write_audio(const uint8_t* packet, size_t len) override;
   bool write_audio_tail(const uint8_t* packet, size_t len) override;
+  void teardown() override;
 
  private:
   // State machine. Everything runs on the app thread; the host task only

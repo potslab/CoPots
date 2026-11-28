@@ -30,6 +30,7 @@ struct MockLink final : hg::copots::Link {
   std::vector<Write> writes;
   bool refuse_audio = false;
   bool refuse_stop = false;  // the STOP write alone is refused (the tail went through)
+  int teardowns = 0;         // the App-close teardown orders the port received
 
   bool write_ctrl(uint8_t opcode, const uint8_t* payload, size_t len) override {
     Write w;
@@ -67,6 +68,7 @@ struct MockLink final : hg::copots::Link {
     return w.accepted;
   }
   void clear() { writes.clear(); }
+  void teardown() override { ++teardowns; }
 
   // The CTRL opcodes, in order.
   std::vector<uint8_t> ctrl_order() const {
@@ -238,6 +240,47 @@ TEST("copots: a secure phone link brings the cube online without Wi-Fi or a serv
   r.secure();
   r.link_up();
   CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: the App's own close tears the BLE leg down; a reconnect comes back without Wi-Fi") {
+  Rig r(false);  // ble_only: no Wi-Fi anywhere in this story
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK_EQ(r.link.teardowns, 0);
+  // The App closes its transport (the way `reconnect` does): the port must
+  // terminate the GATT connection — a closed session leaves no live leg.
+  r.app->console("reconnect");
+  CHECK_EQ(r.link.teardowns, 1);
+  CHECK(r.app->screen() == hg::Screen::Offline);
+  // The port re-dials on its own policy and the session reopens: Ready again,
+  // still without Wi-Fi. The close was App-driven — no on_link_closed() call.
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: the runtime SC gate admits only SC pairings and SC bonds") {
+  hg::copots::ScGate g;
+  // A fresh SC pairing: the SC-only method (numeric comparison) was seen.
+  g.begin_leg();
+  g.see_numcmp();
+  CHECK(g.allows(false));  // the bond record is not written yet mid-pairing
+  CHECK(g.allows(true));
+  // A fresh legacy MITM pairing: passkey IO was seen — rejected even with a
+  // stale SC bond record for the same peer.
+  g.begin_leg();
+  g.see_legacy_io();
+  CHECK(!g.allows(true));
+  CHECK(!g.allows(false));
+  // Bond-restore: no IO at all — the record's SC flag decides.
+  g.begin_leg();
+  CHECK(!g.allows(false));  // a legacy bond (NVS survives a reflash) stays out
+  CHECK(g.allows(true));    // an SC bond restores
+  // A pairing that completed with no evidence at all (no IO, no record) stays
+  // out; an unauthenticated one is rejected by the authenticated gate anyway.
+  g.begin_leg();
+  CHECK(!g.allows(false));
 }
 
 TEST("copots: PTT shows its stopwatch only while held") {
