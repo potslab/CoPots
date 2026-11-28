@@ -82,6 +82,8 @@ constexpr size_t kChoiceMaxOptions = 6;  // answers kept from one choice
 constexpr uint16_t kQrBytes[qr::kMaxVersion] = {14, 26, 42, 62, 84, 106, 122, 152, 180, 213, 251, 287};
 constexpr int kDashboardVersion = 2;    // the newest dashboard message this firmware draws: 2 adds widgets
 constexpr size_t kDashMaxEach = 12;     // sessions, and tiles, kept from one dashboard message
+constexpr size_t kPotSessionsMax = 8;   // the phone's recent chats, as the Companion caps them
+constexpr uint32_t kSessionConfirmMs = 10000;  // the history reply's deadline before "no confirmation"
 constexpr size_t kWidgetMax = 8;        // widgets kept from one dashboard message
 constexpr size_t kWidgetItems = 4;      // lines of a list widget
 constexpr size_t kWidgetText = 64;      // characters kept of each widget text: more than any screen's line
@@ -209,6 +211,7 @@ const App::Route App::kRoutes[] = {
     {"action", &App::h_action},           {"ping", &App::h_ping},
     {"notice", &App::h_notice},           {"error", &App::h_error},
     {"transcript", &App::h_transcript},   {"prompt", &App::h_prompt},
+    {"sessions", &App::h_sessions},       {"history", &App::h_history},
     {"prompt.close", &App::h_prompt_close}, {"ota.offer", &App::h_ota_offer},
     {"choice", &App::h_choice},           {"choice.close", &App::h_choice_close},
     {"interpret", &App::h_interpret},
@@ -610,6 +613,11 @@ void App::drop_session(std::string_view reason) {
   dashboard_ready_ = false;
   clear_choice();  // the agent's tool stops waiting when the connection drops
   dash_rows_.clear();
+  // The phone's session list died with the link: no pick rides on a stale
+  // snapshot (dialog-controls.md), and a pending pick is never confirmed.
+  pot_sessions_.clear();
+  sessions_live_ = false;
+  session_pending_ = false;
   widgets_.clear();
   profile_pending_.clear();
   clear_prompt();
@@ -1346,6 +1354,121 @@ void App::h_transcript(const json::Value& m) {
   if (status_ == "Sending...") status_.clear();
 }
 
+// ---------------------------------------------------------------------------
+// The stock Pots session controls (docs/copots/dialog-controls.md), copots
+// builds only. The phone is the source of truth: the cube stores no chat id,
+// only the latest snapshot's short tokens, and a pick is confirmed by the
+// history reply, never by a successful send.
+
+void App::h_sessions(const json::Value& m) {
+  if (!profile_.copots) return;
+  if (session_pending_) return;  // a pick in flight: a fresh list would reshuffle its tokens
+  const std::string active = m["active"].as_string();  // "" means: the active chat is not in the list
+  pot_sessions_.clear();
+  const json::Value& items = m["items"];
+  for (size_t i = 0; i < items.size() && pot_sessions_.size() < kPotSessionsMax; ++i) {
+    const json::Value& it = items[i];
+    SessionItem s;
+    s.token = it["id"].as_string();
+    s.title = it["title"].as_string();
+    s.n = it["n"].as_int(0);
+    s.active = !active.empty() && s.token == active;
+    pot_sessions_.push_back(std::move(s));
+  }
+  sessions_live_ = true;
+  dash_scroll_ = 0;
+  fill_sessions_rows();
+}
+
+void App::h_history(const json::Value& m) {
+  if (!profile_.copots) return;
+  // The phone mirrors the loaded chat (CoPhoneDialog.kt sendHistory); role 0 is
+  // the user's line. Showing it is the switch's visible effect.
+  std::string body;
+  const json::Value& items = m["items"];
+  for (size_t i = 0; i < items.size(); ++i) {
+    const json::Value& it = items[i];
+    const std::string& t = it["t"].as_string();
+    if (t.empty()) continue;
+    if (!body.empty()) body += '\n';
+    body += tr(it["r"].as_int(1) == 0 ? i18n::Msg::CopotsYou : i18n::Msg::CopotsBot);
+    body += ": ";
+    body += t;
+  }
+  card_id_.clear();
+  card_title_ = tr(i18n::Msg::CopotsSessions);
+  card_body_ = std::move(body);
+  card_items_.clear();
+  card_progress_ = -1;
+  card_qr_ = {};
+  card_scroll_ = 0;
+  page_at_ = now() + page_dwell_ms();
+  overlay_ = Overlay::Card;
+  overlay_until_ = 0;  // the transcript stays until the user closes it
+  if (session_pending_) {
+    session_pending_ = false;  // the history is the pick's confirmation
+    set_hint_flash(tr(i18n::Msg::CopotsSwitched));
+    request_sessions();  // the list's active marking comes from Pots, not from us
+  }
+}
+
+void App::request_sessions() {
+  if (!can_talk()) return;
+  send(proto::message("sessions"));
+}
+
+void App::fill_sessions_rows() {
+  dash_rows_.clear();
+  for (const SessionItem& s : pot_sessions_) {
+    DashRow r;
+    r.label = s.title;
+    r.value = std::to_string(s.n);
+    r.tone = s.active ? DashRow::Tone::Good : DashRow::Tone::Dim;
+    r.profile = s.token;  // the row's snapshot token: selection maps the row to it
+    dash_rows_.push_back(std::move(r));
+  }
+}
+
+void App::open_sessions_list() {
+  dash_headline_ = tr(i18n::Msg::CopotsSessions);
+  fill_sessions_rows();  // the last snapshot, until the reply replaces it
+  overlay_ = Overlay::Dashboard;
+  overlay_until_ = 0;
+  dash_scroll_ = 0;
+  dash_cursor_ = -1;
+  page_at_ = now() + page_dwell_ms();
+  request_sessions();
+}
+
+void App::session_select(int row) {
+  if (session_pending_) return;  // one pick in flight: no second command, sent or automatic
+  if (!sessions_live_ || row < 0 || row >= static_cast<int>(pot_sessions_.size())) return;
+  json::Value m = proto::message("session");
+  m.set("id", pot_sessions_[static_cast<size_t>(row)].token);  // a token of THIS snapshot
+  send(m);
+  session_pending_ = true;
+  session_sent_at_ = now();
+  set_hint_flash(tr(i18n::Msg::CopotsSwitchSent));
+}
+
+void App::copots_session_new() {
+  if (!can_talk()) {
+    set_hint_flash(tr(i18n::Msg::NotConnected));
+    return;
+  }
+  if (mode_ == Mode::Listening) cancel_listening("new session");
+  if (rec_on_) cancel_upload("new session");
+  stop_playback();
+  dismiss_overlay();
+  // The old chat's last reply stays the old chat's: the new one starts blank,
+  // and nothing records and nothing is sent to the agent (dialog-controls.md).
+  reply_.clear();
+  user_echo_.clear();
+  scroll_ = -1;
+  send(proto::message("session_new"));  // once: the hold fires exactly once
+  set_hint_flash(tr(i18n::Msg::CopotsNewChatSent));
+}
+
 void App::h_reply_delta(const json::Value& m) {
   wake_display();
   if (face_down_) reply_while_face_down_ = true;  // shown from the top on the turn-over
@@ -2027,6 +2150,12 @@ void App::on_button(Button button, bool pressed, bool touch) {
           set_hint_flash(tr(phase_ == Phase::Online ? i18n::Msg::ApprovePairingFirst : i18n::Msg::NotConnected));
           return;
         }
+        // An unconfirmed session pick owns the button: no turn starts into a chat
+        // that may be neither the old one nor the new one (dialog-controls.md).
+        if (profile_.copots && session_pending_) {
+          set_hint_flash(tr(i18n::Msg::CopotsNoConfirm));
+          return;
+        }
         start_listening(talk_mode_ == TalkMode::Tap);
       } else if (overlay_ == Overlay::Profiles) {
         profile_cursor_select();  // the grid's TALK picks the cursor's profile
@@ -2079,6 +2208,12 @@ void App::on_button(Button button, bool pressed, bool touch) {
           dash_scroll_ = 0;
           page_at_ = now() + page_dwell_ms();
         }
+      }
+      else if (profile_.copots && mode_ == Mode::Idle) {
+        // The cube's list of the phone's recent chats: the short press kept its
+        // stock role (a list, never a reset), the hold is the reset.
+        if (can_talk()) open_sessions_list();
+        else set_hint_flash(tr(i18n::Msg::NotConnected));
       }
       else if (interpret_ && can_talk()) send(proto::message("interpret.flip"));  // the other one speaks next
       else if (dashboard_ready_ && paired_) {
@@ -2547,7 +2682,10 @@ std::vector<int> App::dash_targets() const {
   std::vector<int> out;
   for (size_t i = 0; i < rows.size(); ++i) {
     const DashRow& r = rows[i];
-    if (!r.heading && !r.profile.empty() && r.profile != agent_profile_) out.push_back(static_cast<int>(i));
+    // On a copots build every listed chat is reachable: the rows carry the
+    // phone's snapshot tokens, not the profiles of other bots.
+    if (!r.heading && !r.profile.empty() && (profile_.copots || r.profile != agent_profile_))
+      out.push_back(static_cast<int>(i));
   }
   return out;
 }
@@ -2584,6 +2722,12 @@ void App::dash_cursor_apply() {
   if (dash_cursor_ < 0) return;
   const std::vector<DashRow> rows = merged_dash();
   if (dash_cursor_ >= static_cast<int16_t>(rows.size())) return;
+  if (profile_.copots) {
+    // The cursor picks a chat from the phone's snapshot; the overlay stays on
+    // until the history reply (or the user) closes it.
+    session_select(dash_cursor_);
+    return;
+  }
   const std::string profile = rows[static_cast<size_t>(dash_cursor_)].profile;
   dismiss_overlay();
   size_t i = 0;
@@ -2992,6 +3136,15 @@ void App::tick() {
     dismiss_overlay();
     update_model();
   }
+  // A session pick the phone never answered: the wire cannot tell a refused
+  // switch from a lost reply, so the result is shown as indefinite and nothing
+  // is re-sent or invented (dialog-controls.md). PTT stays blocked until the
+  // history arrives, the user closes the list, or the link drops.
+  if (profile_.copots && session_pending_ && elapsed(t, session_sent_at_) >= kSessionConfirmMs &&
+      hint_flash_ != tr(i18n::Msg::CopotsNoConfirm)) {
+    set_hint_flash(tr(i18n::Msg::CopotsNoConfirm));
+    update_model();
+  }
   if (!prompt_id_.empty() && prompt_until_ && static_cast<int32_t>(t - prompt_until_) >= 0) {
     clear_prompt();
     update_model();
@@ -3020,7 +3173,8 @@ void App::tick() {
       }
     } else if (held >= kNewSessionHoldMs) {
       cancel_long_fired_ = true;
-      start_new_session();
+      if (profile_.copots) copots_session_new();  // the stock Pots wire, not the Hermes one
+      else start_new_session();
       update_model();
     } else if (held >= kNewSessionHintMs && can_talk()) {
       uint32_t left = (kNewSessionHoldMs - held + 999) / 1000;
@@ -3390,10 +3544,11 @@ void App::update_model() {
     m.dash = merged_dash();
     m.scroll = dash_scroll_;
     m.dash_cursor = dash_cursor_;
-    // With another bot to reach, say so: the cursor walks on a short press and the hold closes.
+    // With another chat to reach, say so: the cursor walks on a short press and the hold closes.
     const bool pick = !dash_targets().empty() && !profile_.touch_screen;
     m.hint = profile_.touch_screen ? std::string(tr(Msg::SwipeDownToClose))
-             : pick ? tr(Msg::DashboardBotsHint, {control(profile_.cancel_label), control(profile_.cancel_label)})
+             : pick ? tr(profile_.copots ? Msg::CopotsListHint : Msg::DashboardBotsHint,
+                         {control(profile_.cancel_label), control(profile_.cancel_label)})
                     : tr(Msg::ButtonToClose, {cancel});
   } else if (overlay_ == Overlay::Card) {
     m.screen = Screen::Card;

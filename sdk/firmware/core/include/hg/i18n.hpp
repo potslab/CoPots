@@ -315,6 +315,14 @@ namespace hg::i18n {
   /* Dashboard */ \
   X(HermesSessions,         "Hermes sessions") \
   X(NoSessions,             "No sessions") \
+  X(CopotsSessions,         "Pots sessions") \
+  X(CopotsListHint,         "{0} picks a chat, {1} opens it") \
+  X(CopotsSwitchSent,       "Switching…") \
+  X(CopotsSwitched,         "Switched") \
+  X(CopotsNoConfirm,        "No confirmation") \
+  X(CopotsNewChatSent,      "New chat requested") \
+  X(CopotsYou,              "You") \
+  X(CopotsBot,              "Bot") \
   X(DashStatus,             "Status") \
   X(NWaiting,               "{0} waiting") \
   X(NBusy,                  "{0} busy") \

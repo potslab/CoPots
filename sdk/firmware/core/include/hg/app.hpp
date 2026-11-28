@@ -69,6 +69,10 @@ struct DeviceProfile {
   // and talk from a dark screen (`wake_talk`). Boards without one hide all three.
   bool talk_key = true;
   bool ble_only = false;  // the paired phone brings up the transport; no IP network or URL
+  // The transport is the stock Pots PTT bridge: the cube's session controls
+  // (the sessions list, the pick, the reset) speak the Pots TEXT wire
+  // (docs/copots/dialog-controls.md), not the Hermes one.
+  bool copots = false;
   // Board-specific settings the console accepts besides the core ones. Changes
   // reach the port through App::on_setting_changed.
   std::vector<std::string> extra_settings;
@@ -398,6 +402,10 @@ class App {
   void h_turn_end(const json::Value& m);
   void h_status(const json::Value& m);
   void h_transcript(const json::Value& m);
+  // The Pots session controls (docs/copots/dialog-controls.md), copots builds only:
+  // the list of the phone's recent chats and its history reply.
+  void h_sessions(const json::Value& m);
+  void h_history(const json::Value& m);
   void h_reply_delta(const json::Value& m);
   void h_reply(const json::Value& m);
   void h_audio_start(const json::Value& m);
@@ -514,6 +522,14 @@ class App {
   bool known_setting(std::string_view key) const;
   std::string wifi_command(std::string_view args);
   void start_new_session();
+  // The copots variants (docs/copots/dialog-controls.md): a long VOL+ asks the
+  // phone for a fresh chat — one TEXT, no recording, no turn; the list opens on
+  // the short press and a pick waits for the phone's history reply.
+  void copots_session_new();
+  void request_sessions();
+  void open_sessions_list();
+  void fill_sessions_rows();
+  void session_select(int row);
   // The double press of TALK: back to Ready with the default profile.
   void go_home();
   void scroll_body(int delta);
@@ -914,6 +930,14 @@ class App {
   std::string dash_headline_;
   int dash_scroll_ = 0;
   int16_t dash_cursor_ = -1;  // the dashboard row the buttons point at; -1 = none (they scroll)
+  // The phone's session list (copots): the latest {"type":"sessions"} reply. Tokens are
+  // short and valid only within one snapshot, so a pick sends the token of THIS snapshot
+  // and a dropped link drops it. The cube stores no chat id: the phone holds the chat.
+  struct SessionItem { std::string token, title; int64_t n = 0; bool active = false; };
+  std::vector<SessionItem> pot_sessions_;
+  bool sessions_live_ = false;    // the snapshot belongs to the open link
+  bool session_pending_ = false;  // a pick is on the wire, not confirmed by history yet
+  uint32_t session_sent_at_ = 0;
   // The dashboard rows as drawn: what the host sent, plus a row for every offered bot that has
   // none — so the buttons can always reach every bot, even a host that tags no rows (an older
   // plugin). `dash_cursor_` indexes THIS list.

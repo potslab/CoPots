@@ -680,6 +680,11 @@ extern "C" void app_main(void) {
   hg::DeviceProfile profile;
   profile.board = board.name;
   profile.firmware = version;
+#if HG_COPOTS_TARGET
+  // The PTT bridge is the transport: the session controls speak the stock
+  // Pots TEXT wire (docs/copots/dialog-controls.md), not the Hermes one.
+  profile.copots = true;
+#endif
 #if CONFIG_HG_FRAME_STATS
   profile.frame_stats = true;
 #endif
