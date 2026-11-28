@@ -3176,15 +3176,16 @@ void App::tick() {
         set_hint_flash(tr(i18n::Msg::ButtonToStop, {control(profile_.cancel_label)}));
         update_model();
       }
-    } else if (held >= kNewSessionHoldMs && !cancel_stop_fired_) {
-      // One hold, one effect: a hold that stopped a turn never slides into a
-      // new chat (or a new session), however long it keeps going — the press
-      // started while a turn ran, and its release is swallowed anyway.
+    } else if (held >= kNewSessionHoldMs && !(profile_.copots && cancel_stop_fired_)) {
+      // One hold, one effect — copots: a hold that stopped a turn never slides
+      // into a new chat, however long it keeps going (the stock wire's new
+      // chat must never be an accident of one gesture). The Hermes boards
+      // keep the documented slide stop → new session, pinned by test_app.cpp.
       cancel_long_fired_ = true;
       if (profile_.copots) copots_session_new();  // the stock Pots wire, not the Hermes one
       else start_new_session();
       update_model();
-    } else if (held >= kNewSessionHintMs && can_talk()) {
+    } else if (held >= kNewSessionHintMs && can_talk() && !(profile_.copots && cancel_stop_fired_)) {
       uint32_t left = (kNewSessionHoldMs - held + 999) / 1000;
       std::string hint = tr(interpret_ ? i18n::Msg::InterpreterOffIn : i18n::Msg::NewSessionIn, {std::to_string(left)});
       if (hint != hint_flash_) {

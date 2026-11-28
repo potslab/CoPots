@@ -1304,6 +1304,7 @@ TEST("copots: a hold that stops a turn never starts a new chat on the same hold"
   // the button stays down past the new-chat threshold.
   r.app->on_button(hg::Button::Cancel, true);
   r.advance(2500);  // kStopTurnHoldMs fires mid-hold; holding past kNewSessionHoldMs
+  CHECK(r.app->model().hint.find("New session in") == std::string::npos);  // no slide: no countdown, no chat
   r.app->on_button(hg::Button::Cancel, false);
   const std::vector<std::string> t = r.texts();
   CHECK_EQ(t.size(), size_t(1));
