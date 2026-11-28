@@ -18,3 +18,16 @@ CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# CoPots voice: the NimBLE host for the PTT bridge's GATT client. One BT host
+# per chip: this board leaves the phone companion link off (no bluetooth in
+# board.json), so CoPhoneLink owns nimble_port_init. Voice stays closed until
+# the `copots` setting turns it on. SC_ONLY pins the pairing to LE Secure
+# Connections (capabilities.md decision 1): a legacy pairing would report
+# authenticated=1 without SC — the gate must never open over one, so there is
+# no fallback.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+# SM_SC_ONLY is an int switch in this IDF's NimBLE Kconfig: 1 = Secure
+# Connections only (legacy pairing refused, no fallback).
+CONFIG_BT_NIMBLE_SM_SC_ONLY=1
