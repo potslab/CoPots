@@ -272,13 +272,14 @@ void add_copots_actions(hg::App& app) {
   hg::Action pair;
   pair.name = "copots.pair";
   pair.description =
-      "Open the 120 s CoPhone pairing window; the six-digit code appears in the log, type it on the phone.";
+      "Open the 120 s CoPhone pairing window; the six-digit SAS appears on the cube's screen, type it on the phone.";
   pair.params.set("type", "object").set("properties", hg::json::Value::object());
-  pair.handler = [](const hg::json::Value&, hg::json::Value& result, std::string& error) {
+  pair.handler = [&app](const hg::json::Value&, hg::json::Value& result, std::string& error) {
     if (!g_cophone.start_pairing()) {
       error = "copots is off (set copots on first)";
       return false;
     }
+    app.start_phone_pairing();  // the screen carries the code (a prompt or OTA on top delays it; the code reopens it)
     result.set("started", true);
     return true;
   };
@@ -843,13 +844,30 @@ extern "C" void app_main(void) {
 #if HG_COPOTS_TARGET
   // The bridge delivers the App's transport events on this task (the NimBLE
   // callbacks only post CopotsLink/CopotsRx events, dispatched above).
-  g_bridge.on_open = [] { app.on_transport_open(); };
+  g_bridge.on_open = [] {
+    app.on_transport_open();
+    // Successful auth (pair or reconnect): the pairing screen closes with the
+    // "paired" hint. A reconnect with no screen open is a no-op in the App.
+    app.on_phone_paired(true);
+  };
   g_bridge.on_text = [](std::string_view t) { app.on_transport_text(t); };
   g_bridge.on_binary = [](const uint8_t* d, size_t n) { app.on_transport_binary(d, n); };
   g_bridge.on_closed = [](std::string_view why) { app.on_transport_closed(why); };
   g_cophone.on_pair_code = [](const char* code) {
-    ESP_LOGI(TAG, "pairing code %s — type it on the phone to confirm", code);
+    // The SAS lives on the phone-pairing screen (menu Phone, `phone pair`,
+    // copots.pair) — never in the serial log. The window is already open
+    // here (on_phone_passkey only shows a code on an open screen), but a
+    // screen that failed to open (a prompt on top, OTA) reopens on the code.
+    if (!app.phone_pairing_open()) app.start_phone_pairing();
+    app.on_phone_passkey(strtoul(code, nullptr, 10));  // %06u keeps the leading zero
   };
+  g_cophone.on_pair_end = [] { app.close_phone_pairing(); };
+  // The App's own phone-pairing screen (settings menu, `phone pair`) opens the
+  // CoPhone pairing window and lives on it: an open window answers true
+  // without a reset (a re-open would reset sas_shown_ and the phone's ACCEPT
+  // would be refused); closing the screen cancels the window with it.
+  app.on_phone_pair = [] { return g_cophone.pairing_active() || g_cophone.start_pairing(); };
+  app.on_phone_pair_close = [] { g_cophone.cancel_pairing(); };
 #endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());

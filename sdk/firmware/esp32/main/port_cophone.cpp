@@ -335,7 +335,7 @@ void CoPhoneLink::apply_setting(bool on) {
     if (!nimble_inited_) start_nimble();
     ESP_LOGI(TAG, "copots enabled");
   } else {
-    pairing_ = false;
+    end_pairing("copots off");
     drop_link("copots off");
     state_ = State::Off;
     ESP_LOGI(TAG, "copots disabled: voice closed");
@@ -351,10 +351,40 @@ bool CoPhoneLink::start_pairing() {
   return true;
 }
 
+// The pairing window closed without a bond (expiry, link drop, forget, copots
+// off): the App's pairing screen goes with it, its code cleared with the
+// screen. A successful pair never reaches here — the App learns that result
+// through the gate open instead, and the link stays up.
+void CoPhoneLink::end_pairing(const char* why) {
+  if (!pairing_) return;
+  pairing_ = false;
+  ESP_LOGI(TAG, "pairing window closed: %s", why);
+  if (state_ == State::Scanning) {
+    ble_gap_disc_cancel();
+    state_ = State::Idle;
+  }
+  if (on_pair_end) on_pair_end();
+}
+
+// The device's side closed the pairing screen: the window closes with it. A
+// leg whose handshake is still in flight serves nothing — it drops; a bond
+// that already confirmed and its link stay untouched.
+void CoPhoneLink::cancel_pairing() {
+  if (!pairing_) return;
+  pairing_ = false;
+  sas_shown_ = false;
+  ESP_LOGI(TAG, "pairing window closed from the device");
+  if (state_ == State::Scanning) {
+    ble_gap_disc_cancel();
+    state_ = State::Idle;
+  }
+  if (state_ == State::Up && !bonded_ && !authed_) drop_link("pairing cancelled");
+}
+
 bool CoPhoneLink::forget() {
   clear_bond();
   bonded_ = false;
-  pairing_ = false;
+  end_pairing("forgotten");
   bridge_->forget();  // the gate closes and the App is told
   drop_link("forgotten");
   return true;
@@ -452,12 +482,7 @@ void CoPhoneLink::tick(uint32_t now) {
   if (app_open_) bridge_->poll(now);
 
   if (pairing_ && now > pairing_until_ms_) {
-    pairing_ = false;
-    ESP_LOGI(TAG, "pairing window closed%s", bonded_ ? "" : " (no bond)");
-    if (state_ == State::Scanning) {
-      ble_gap_disc_cancel();
-      state_ = State::Idle;
-    }
+    end_pairing(bonded_ ? "expired" : "expired (no bond)");
   }
 
   switch (state_) {
@@ -543,6 +568,7 @@ void CoPhoneLink::drop_link(const char* why) {
   text_fr_.reset();
   ctrl_fr_.reset();
   deadline_ms_ = 0;
+  if (pairing_) end_pairing("link dropped");  // the screen's stale code goes with the leg
   if (state_ != State::Off && state_ != State::Idle) {
     state_ = State::Idle;
     next_dial_ms_ = now_ms() + backoff_;

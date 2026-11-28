@@ -36,7 +36,7 @@ if(HG_BUILD_TESTS)
 
   # The copots PTT adapter's tests in isolation: the full core suite still
   # aborts on an inherited settings-list failure, which would mask these.
-  add_executable(hg_copots_tests tests/main.cpp tests/test_copots_ptt.cpp)
+  add_executable(hg_copots_tests tests/main.cpp tests/test_copots_ptt.cpp tests/test_phone_pair.cpp)
   target_link_libraries(hg_copots_tests PRIVATE hg_core)
   add_test(NAME hg_copots_tests COMMAND hg_copots_tests)
 

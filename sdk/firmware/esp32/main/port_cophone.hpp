@@ -82,6 +82,14 @@ class CoPhoneLink final : public hg::copots::Link {
   bool start_pairing();
   // Drops the link, clears the bond and the gate; re-pairing starts fresh.
   bool forget();
+  // The pairing window is open (the App's pairing screen or copots.pair opened
+  // it): true means start_pairing() must NOT be called again — a re-open would
+  // reset sas_shown_ and the phone's ACCEPT would be refused.
+  bool pairing_active() const { return pairing_; }
+  // The device's side closed the pairing screen: the window closes with it.
+  // A leg whose handshake is still in flight (SAS shown, not yet accepted)
+  // is dropped; a confirmed bond and its link stay untouched.
+  void cancel_pairing();
   // The app loop's 10 ms tick: state machine, timeouts, backoff.
   void tick(uint32_t now_ms);
 
@@ -94,6 +102,11 @@ class CoPhoneLink final : public hg::copots::Link {
 
   // The SAS code of the pairing in progress, for the D3 pairing screen.
   std::function<void(const char* code)> on_pair_code;
+  // The pairing window ended without a bond (expiry, link drop, forget,
+  // copots off): the App's pairing screen goes with it, its code cleared.
+  // Never fires for a successful pair — that result reaches the App through
+  // the gate open, which the port's on_open turns into on_phone_paired.
+  std::function<void()> on_pair_end;
 
   // --- app-thread deliveries (main.cpp dispatch) ---------------------------
   void on_link_event(const CopotsLinkEvent& e);
@@ -128,6 +141,7 @@ class CoPhoneLink final : public hg::copots::Link {
   void clear_bond();
   void ensure_node_id();
   void begin_session();     // connected + subscribed + encrypted: auth or HELLO
+  void end_pairing(const char* why);  // the window closed without a bond
   void send_chal();
   void send_hello();
   void on_ctrl_frame(const uint8_t* payload, size_t len);
