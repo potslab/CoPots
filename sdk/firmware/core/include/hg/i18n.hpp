@@ -138,6 +138,10 @@ namespace hg::i18n {
   X(WifiSetup,              "Wi-Fi setup") \
   X(WifiSetupIntro,         "Start a temporary network to configure this device with your phone.") \
   X(PhoneApp,               "Phone app") \
+  X(PttRecording,           "Recording") \
+  X(PotsOffline,            "Pots is not connected") \
+  X(PotsPairIntro,          "In Pots, open Settings > Companion and choose Link. Enter the code shown here.") \
+  X(PotsPairHint,           "Link in Settings > Phone app") \
   X(NoPhonePaired,          "No phone paired.\nSelect to pair one over Bluetooth.") \
   X(PhoneConnected,         "Phone connected.") \
   X(PhonePairedOffline,     "Phone paired, not connected.") \

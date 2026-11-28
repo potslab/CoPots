@@ -62,8 +62,9 @@ std::atomic<bool> s_host_up{false};
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
-bool post_link(const CopotsLinkEvent& e) {
-  return events::post(EventType::CopotsLink, &e, sizeof(e));
+int post_link(const CopotsLinkEvent& e) {
+  // NimBLE uses zero for success; returning the queue's true stops discovery.
+  return events::post(EventType::CopotsLink, &e, sizeof(e)) ? 0 : BLE_HS_ENOMEM;
 }
 
 bool post_rx(uint16_t conn, uint8_t which, const uint8_t* data, size_t len) {
@@ -201,7 +202,8 @@ int gap_event_cb(ble_gap_event* ev, void*) {
       if (s_link && ev->notify_rx.attr_handle == s_link->h_audio_down()) which = kRxAudio;
       else if (s_link && ev->notify_rx.attr_handle == s_link->h_text()) which = kRxText;
       else which = kRxCtrl;
-      return post_rx(ev->notify_rx.conn_handle, which, buf, n);
+      post_rx(ev->notify_rx.conn_handle, which, buf, n);
+      return 0;
     }
     default:
       return 0;
@@ -223,6 +225,10 @@ int svc_disc_cb(uint16_t conn, const ble_gatt_error* err, const ble_gatt_svc* sv
     e.kind = CopotsLinkEvent::kService;
     e.a = svc->start_handle;
     e.b = svc->end_handle;
+    // A single service is expected. Stop here rather than interleaving
+    // another service query with characteristic discovery on the ATT bearer.
+    const int rc = post_link(e);
+    return rc == 0 ? BLE_HS_EDONE : rc;
   } else {
     e.kind = CopotsLinkEvent::kCharDone;  // no service found: the deadline drops it
     e.a = err ? static_cast<uint16_t>(err->status) : static_cast<uint16_t>(BLE_HS_EDONE);
@@ -234,6 +240,7 @@ int chr_disc_cb(uint16_t conn, const ble_gatt_error* err, const ble_gatt_chr* ch
   CopotsLinkEvent e;
   e.conn = conn;
   if (err && err->status == 0 && chr) {
+    if (chr->uuid.u.type != BLE_UUID_TYPE_128) return 0;
     e.kind = CopotsLinkEvent::kChar;
     e.a = chr->def_handle;
     e.b = chr->val_handle;
@@ -619,21 +626,18 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
     case CopotsLinkEvent::kService:
       if (ble_gattc_disc_all_chrs(conn_, e.a, e.b, chr_disc_cb, nullptr) != 0) drop_link("chr disc failed");
       break;
-    case CopotsLinkEvent::kChar:
-      if (uuid_matches(*reinterpret_cast<const ble_uuid_t*>(e.uuid), kUpUuid) ||
-          uuid_matches(*reinterpret_cast<const ble_uuid_t*>(e.uuid), kDownUuid) ||
-          uuid_matches(*reinterpret_cast<const ble_uuid_t*>(e.uuid), kTextUuid) ||
-          uuid_matches(*reinterpret_cast<const ble_uuid_t*>(e.uuid), kCtrlUuid)) {
-        const uint16_t val = e.b;
-        ble_uuid_any_t u;
-        uuid_from(e.uuid, u);
-        if (uuid_matches(u.u, kUpUuid)) h_up_ = val;
-        else if (uuid_matches(u.u, kDownUuid)) h_down_ = val;
-        else if (uuid_matches(u.u, kTextUuid)) h_text_ = val;
-        else h_ctrl_ = val;
+    case CopotsLinkEvent::kChar: {
+      uint16_t* handle = nullptr;
+      if (memcmp(e.uuid, kUpUuid, sizeof(e.uuid)) == 0) handle = &h_up_;
+      else if (memcmp(e.uuid, kDownUuid, sizeof(e.uuid)) == 0) handle = &h_down_;
+      else if (memcmp(e.uuid, kTextUuid, sizeof(e.uuid)) == 0) handle = &h_text_;
+      else if (memcmp(e.uuid, kCtrlUuid, sizeof(e.uuid)) == 0) handle = &h_ctrl_;
+      if (handle && *handle == 0 && e.b != 0) {
+        *handle = e.b;
         ++handles_found_;
       }
       break;
+    }
     case CopotsLinkEvent::kCharDone:
       if (e.a != BLE_HS_EDONE || handles_found_ != 4) {
         drop_link("no chars");
@@ -901,7 +905,14 @@ bool CoPhoneLink::write_text(std::string_view payload) {
 }
 
 bool CoPhoneLink::write_audio(const uint8_t* packet, size_t len) {
-  if (!linked() || len > 200) return false;  // the AUDIO slot (contract proposal §5)
+  if (!linked()) return false;
+  // The AUDIO slot (contract proposal §5) and the ATT capacity in one check:
+  // a whole packet that would not fit a single write is rejected BEFORE the
+  // write (the stack sends an oversized write command without refusing it),
+  // so a truncated packet can never be queued, let alone acknowledged — and
+  // audio.end then cancels the utterance with ABORT instead of a STOP over a
+  // lost tail.
+  if (len > 200 || len > hg::copots::Framer::write_capacity(mtu_)) return false;
   // AUDIO_UP mid-utterance: write command first, one retry with response
   // (wire-contract §3). Only the utterance's tail is confirmed (below).
   int rc = ble_gattc_write_no_rsp_flat(conn_, h_up_, packet, static_cast<uint16_t>(len));
@@ -910,7 +921,10 @@ bool CoPhoneLink::write_audio(const uint8_t* packet, size_t len) {
 }
 
 bool CoPhoneLink::write_audio_tail(const uint8_t* packet, size_t len) {
-  if (!linked() || len > 200) return false;
+  // The same whole-packet budget as write_audio, checked before the flag is
+  // armed: a rejected tail never sticks tail_write_ and never produces a
+  // STOP — the bridge cancels the utterance with ABORT.
+  if (!linked() || len > 200 || len > hg::copots::Framer::write_capacity(mtu_)) return false;
   // The utterance's tail goes WITH RESPONSE only: the phone must acknowledge
   // the last chunk before the bridge sends STOP. The procedure is tagged
   // (&kTailWriteTag, routed by write_cb): only its own completion arrives as

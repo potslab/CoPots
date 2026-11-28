@@ -166,7 +166,7 @@ struct Rig {
     return p;
   }
 
-  Rig() {
+  explicit Rig(bool network = true) {
     hal.kv["language"] = "en";  // the tests read the wire, not the (Russian) screen text
     h.system = &hal;
     h.transport = &bridge;  // the App talks through the bridge
@@ -185,9 +185,14 @@ struct Rig {
       app->on_transport_binary(d, n);
     };
     bridge.on_closed = [this](std::string_view r) { app->on_transport_closed(r); };
-    app.emplace(h, profile());
+    auto p = profile();
+    if (!network) {
+      p.default_server_url.clear();
+      p.ble_only = true;
+    }
+    app.emplace(h, p);
     app->begin();
-    app->on_network(true, "wifi");
+    if (network) app->on_network(true, "wifi");
     advance(1000);
   }
 
@@ -222,6 +227,37 @@ struct Rig {
 };
 
 // --- D3: the PTT order ---------------------------------------------------------
+
+TEST("copots: a secure phone link brings the cube online without Wi-Fi or a server URL") {
+  Rig r(false);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.bridge.on_link_closed();
+  CHECK(r.app->screen() == hg::Screen::Offline);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: PTT shows its stopwatch only while held") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  r.press(true);
+  CHECK(r.hal.mic_on);
+  CHECK_EQ(r.app->model().recording_seconds, 0);
+  for (int i = 0; i < 30; ++i) r.mic(1000);
+  CHECK_EQ(r.app->model().recording_seconds, 1);
+  r.press(false);
+  CHECK(!r.hal.mic_on);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  r.advance(300);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  CHECK(r.link.ctrl_order() == (std::vector<uint8_t>{hg::copots::kListenStart, hg::copots::kListenStop}));
+}
 
 TEST("copots: press, nine frames, release -> CTRL START, six opus, CTRL STOP") {
   Rig r;
@@ -799,6 +835,33 @@ TEST("copots: pairing derive, SAS and ACCEPT check match CoPhoneCrypto.kt") {
   std::memcpy(other_phone, accept, 16);
   other_phone[0] = 9;  // another phone's bind
   CHECK(!hg::copots::pair_check_accept(pair_key, node, phone_id, other_phone));
+}
+
+// ---------------------------------------------------------------------------
+
+TEST("copots: write_capacity is the whole-packet ATT budget checked before the write") {
+  // MTU 23 carries 20 bytes of payload per ATT write; the 527 ceiling of the
+  // chunk buffer and 0 when the MTU carries nothing.
+  CHECK_EQ(hg::copots::Framer::write_capacity(23), size_t(20));
+  CHECK_EQ(hg::copots::Framer::write_capacity(24), size_t(21));
+  CHECK_EQ(hg::copots::Framer::write_capacity(517), size_t(247));
+  CHECK_EQ(hg::copots::Framer::write_capacity(1000), size_t(247));
+  CHECK_EQ(hg::copots::Framer::write_capacity(3), size_t(0));
+  CHECK_EQ(hg::copots::Framer::write_capacity(0), size_t(0));
+
+  // The framer's one-chunk boundary agrees with the capacity: with the 2-byte
+  // [len LE16] header inside the same chunk, an 18-byte payload fills exactly
+  // one write at MTU 23, one byte over spills into a second.
+  const std::string packet(18, 'A');
+  size_t writes = 0;
+  hg::copots::Framer::send_chunks(reinterpret_cast<const uint8_t*>(packet.data()), packet.size(),
+                                  23, [&](const uint8_t*, size_t) { ++writes; return true; });
+  CHECK_EQ(writes, size_t(1));
+  writes = 0;
+  const std::string over(19, 'A');
+  hg::copots::Framer::send_chunks(reinterpret_cast<const uint8_t*>(over.data()), over.size(), 23,
+                                  [&](const uint8_t*, size_t) { ++writes; return true; });
+  CHECK_EQ(writes, size_t(2));
 }
 
 TEST("copots: framer slices [len LE16] payload into MTU-3 chunks in order") {

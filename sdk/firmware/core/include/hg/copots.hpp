@@ -100,6 +100,17 @@ class Framer {
   static constexpr size_t kTextCap = 512;  // the cube's TEXT assembly buffer
   static constexpr size_t kCtrlCap = 128;  // and its CTRL one
 
+  // The largest payload ONE ATT write may carry at this MTU (MTU-3, capped
+  // like the framer's own chunk buffer; 0 when the MTU carries nothing). A
+  // whole packet above it is rejected BEFORE the write — the stack does not
+  // check write lengths against the MTU (ble_att_clt_tx_write_cmd sends the
+  // PDU as-is), so a truncated packet can never be queued, let alone
+  // acknowledged. The port checks every whole Opus packet with it.
+  static constexpr size_t write_capacity(size_t mtu) {
+    size_t chunk = mtu > 3 ? mtu - 3 : 0;
+    return chunk > 247 ? 247 : chunk;
+  }
+
   explicit Framer(size_t cap);
 
   // TX: frames the payload, slices it into chunks of at most mtu-3 bytes and

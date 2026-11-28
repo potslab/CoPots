@@ -425,7 +425,7 @@ void App::begin() {
     colour_px_ = colour_ ? px : 0;
     if (!colour_) log(LogLevel::Warn, "no room for a colour face: one-colour faces only");
   }
-  if (profile_.recording_alloc && !rec_.ready()) {
+  if (!profile_.ble_only && profile_.recording_alloc && !rec_.ready()) {
     // Which way it went, at start-up: a report shows whether a lost connection keeps a recording.
     const size_t bytes = RecordingBuffer::bytes_for(kMaxUtteranceMs, profile_.mic_rate);
     if (rec_.reserve(profile_.recording_alloc, bytes))
@@ -622,7 +622,12 @@ void App::drop_session(std::string_view reason) {
 }
 
 void App::on_transport_open() {
-  if (!transport_active_ || phase_ != Phase::Connecting) return;
+  if (profile_.ble_only) {
+    if (transport_active_) return;
+    transport_active_ = true;
+  } else if (!transport_active_ || phase_ != Phase::Connecting) {
+    return;
+  }
   phase_ = Phase::Handshake;
   phase_since_ = now();
   last_rx_ = now();
@@ -3097,6 +3102,7 @@ void App::update_model() {
   m.timer_permille = timer_permille();
   m.animate = animation_;
   m.progress_permille = -1;
+  m.recording_seconds = -1;
   m.flash = false;
   m.battery = m.face_battery = -1;
   m.battery_charging = m.battery_low = false;
@@ -3146,7 +3152,7 @@ void App::update_model() {
     if (phone_passkey_.empty()) {
       m.headline = tr(Msg::PairAPhone);
       m.detail = tr(Msg::BluetoothName, {name_});
-      m.body = tr(Msg::PhonePairIntro, {name_});
+      m.body = profile_.ble_only ? tr(Msg::PotsPairIntro) : tr(Msg::PhonePairIntro, {name_});
     } else {
       m.headline = tr(Msg::PhoneCode, {phone_passkey_});
       m.detail = tr(Msg::TypeCodeOnPhone);
@@ -3245,9 +3251,15 @@ void App::update_model() {
     m.screen = Screen::Offline;
     m.hero = true;
     m.caption_lines = 2;
-    m.headline = tr(Msg::NoNetwork);
-    m.detail = network_detail_.empty() ? std::string(tr(Msg::WaitingForWifi)) : network_detail_;
-    m.hint = tr(Msg::ConfigureWifiSerial);
+    if (profile_.ble_only) {
+      m.headline = tr(Msg::PotsOffline);
+      m.detail.clear();
+      m.hint = tr(Msg::PotsPairHint);
+    } else {
+      m.headline = tr(Msg::NoNetwork);
+      m.detail = network_detail_.empty() ? std::string(tr(Msg::WaitingForWifi)) : network_detail_;
+      m.hint = tr(Msg::ConfigureWifiSerial);
+    }
   } else if ((phase_ == Phase::Connecting || phase_ == Phase::Handshake) && !held) {
     m.screen = Screen::Connecting;
     m.hero = true;
@@ -3285,6 +3297,8 @@ void App::update_model() {
     m.screen = Screen::Listening;
     m.hero = true;
     m.headline = tr(Msg::Listening);
+    if (!hands_free_)
+      m.recording_seconds = static_cast<int16_t>((now() - mode_since_) / 1000);
     m.detail = hands_free_              ? std::string(tr(Msg::SpeakNowPause))
                : profile_.touch_screen && touch_talk_ ? std::string(tr(Msg::LiftFingerToSend))
                                        : tr(Msg::ReleaseToSend, {talk});

@@ -68,6 +68,7 @@ struct DeviceProfile {
   // the touchscreen be left out of talking (`touch_talk`); it can double-press home (`double_home`)
   // and talk from a dark screen (`wake_talk`). Boards without one hide all three.
   bool talk_key = true;
+  bool ble_only = false;  // the paired phone brings up the transport; no IP network or URL
   // Board-specific settings the console accepts besides the core ones. Changes
   // reach the port through App::on_setting_changed.
   std::vector<std::string> extra_settings;

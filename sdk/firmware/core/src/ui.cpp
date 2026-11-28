@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -665,8 +666,10 @@ void Ui::draw_frame(const UiModel& m) {
       hash_[i] = hashes[i];
     }
     uint32_t stat = Hash().val(m.screen).add(m.headline).add(m.detail).add(m.yes).add(m.no).val(m.caption_lines)
-                        .val(m.name_target).add(m.face ? m.face->hash : std::string()).get();
+                        .val(m.name_target).val(m.recording_seconds).val(m.lang)
+                        .add(m.face ? m.face->hash : std::string()).get();
     uint32_t anim = hero_anim_key(m);
+
     int y0 = y_header, y1 = y_bottom;
     // Potsy animates from `now_ms` and his own state machine, not from the
     // model's animation keys: never skip his band's repaint.
@@ -2075,6 +2078,19 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
   if (const Rect r = name_rect(m); r.w) {
     c.fill_round_rect(r.x, r.y, r.w, r.h, 3 * s, kBar);
     c.text(name_marker_x(), r.y + s, "v", s, kAccent);
+  }
+  if (m.recording_seconds >= 0) {
+    const int seconds = m.recording_seconds;
+    char stopwatch[8];
+    std::snprintf(stopwatch, sizeof(stopwatch), "%02d:%02d", seconds / 60, seconds % 60);
+    const std::string label = std::string(i18n::text(m.lang, i18n::Msg::PttRecording)) + "  " + stopwatch;
+    const int pad = 4 * s;
+    const int badge_w = std::min(w - 2 * pad, Canvas::text_width(label, s) + 16 * s);
+    const int badge_h = Canvas::line_height(s) + 4 * s;
+    const int x = (w - badge_w) / 2, y = y0 + 3 * s;
+    c.fill_round_rect(x, y, badge_w, badge_h, 4 * s, kBar);
+    c.fill_circle(x + 6 * s, y + badge_h / 2, 2 * s, kRed);
+    c.text(x + 12 * s, y + 2 * s, label, s, kText);
   }
   // Caption: headline, then the detail lines, centred — unless a glass-plate
   // reply is showing: the agent's answer on a translucent rounded plate,
