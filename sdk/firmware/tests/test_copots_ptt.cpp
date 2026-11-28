@@ -1160,6 +1160,7 @@ TEST("copots: a disconnect drops the snapshot; nothing selects from a stale list
   r.bridge.on_link_closed();
   r.secure();
   r.link_up();  // the cube is back; the phone's list is not
+  r.link.clear();  // the pre-loss traffic is off the record
   r.app->on_button(hg::Button::Cancel, true);
   r.app->on_button(hg::Button::Cancel, false);
   CHECK(r.app->model().dash.empty());  // the stale snapshot died with the link
@@ -1168,12 +1169,13 @@ TEST("copots: a disconnect drops the snapshot; nothing selects from a stale list
   CHECK(!r.hal.mic_on);
   for (const std::string& s : r.texts())
     CHECK(s.find(R"("session")") == std::string::npos);
-  // A fresh answer rebuilds the snapshot; the list reopens with a request of its own.
+  // A fresh snapshot answers the reopen's request; picking waits for exactly
+  // that: until it arrives the old rows are for viewing only.
   r.advance(600);  // clear the double-press arming
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // reopen: the request goes out again
   r.bridge.on_link_text(
       R"({"type":"sessions","active":"","items":[{"id":"0","title":"Один","n":1},{"id":"1","title":"Два","n":2},{"id":"2","title":"Три","n":3}]})");
-  r.app->on_button(hg::Button::Cancel, true);
-  r.app->on_button(hg::Button::Cancel, false);  // the turn took the screen: the list opens again
   CHECK_EQ(r.app->model().dash.size(), size_t(3));
   r.link.clear();  // the reopen's own request is not part of the pick story
   r.app->on_button(hg::Button::Cancel, true);
@@ -1205,6 +1207,149 @@ TEST("copots: while a pick is pending a new sessions reply does not reshuffle th
   // deadline the screen says so, and nothing rides the wire again.
   r.advance(11000);
   CHECK(r.texts().empty());
+}
+
+TEST("copots: a reopened list shows the old rows for viewing only until the fresh snapshot") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"0","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));
+  // Close the list (the hold closes it) and open it again at once: the old rows
+  // stay on the screen, but the phone may have renumbered its tokens while the
+  // new request flies — nothing may be picked from them.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(800);  // past kDashboardCloseHoldMs: the hold closes the list
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // reopen: the request goes out again
+  CHECK(r.app->screen() == hg::Screen::Dashboard);
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));  // the old rows, for viewing only
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // walk the cursor
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // a pick from the stale snapshot: refused
+  CHECK(r.texts().empty());
+  r.advance(600);  // the refused press does not arm a double press
+  // The fresh answer makes the rows pickable again, with the fresh tokens.
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"4","title":"Новый","n":7},{"id":"2","title":"Старый","n":5}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  // The cursor stayed on the second row: the pick carries the FRESH snapshot's
+  // token for it — any of the old tokens ("0"/"1") would be a stale pick.
+  if (t.size() == 1) CHECK(t[0].find(R"("id":"2")") != std::string::npos);
+}
+
+TEST("copots: a long VOL+ while a pick is pending ends the wait; PTT works without history") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // pending now; PTT would be blocked
+  r.advance(600);
+  r.link.clear();  // the pick is on record; what matters is what follows
+  r.press(true);
+  CHECK(!r.hal.mic_on);  // still blocked: the pick is not confirmed
+  r.press(false);
+  r.advance(600);  // the blocked press does not arm a double press
+  // The hold asks for a new chat: the pending switch stops mattering, and the
+  // blocked turn ends without any history reply.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2000);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) CHECK(t[0].find(R"("type":"session_new")") != std::string::npos);
+  r.advance(600);
+  r.press(true);
+  CHECK(r.hal.mic_on);  // the wait is over: a whole utterance goes to the fresh chat
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);
+  bool switched = false;
+  for (const std::string& s : r.texts())
+    if (s.find(R"("type":"session")") == 0) switched = true;
+  CHECK(!switched);  // no pick of our own rode again
+}
+
+TEST("copots: a hold that stops a turn never starts a new chat on the same hold") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.press(true);
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);  // the utterance is out; the phone is answering
+  CHECK(r.app->screen() == hg::Screen::Thinking);
+  r.link.clear();
+  // One gesture, press to release: the hold stops the turn ({"type":"cancel"}
+  // rides TEXT; the stock phone ignores it) and nothing else may follow while
+  // the button stays down past the new-chat threshold.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2500);  // kStopTurnHoldMs fires mid-hold; holding past kNewSessionHoldMs
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) {
+    CHECK(t[0].find(R"("type":"cancel")") != std::string::npos);
+    CHECK(t[0].find(R"("session_new")") == std::string::npos);
+  }
+  CHECK(!r.hal.mic_on);
+  // A separate hold from the home screen still creates exactly one chat.
+  r.advance(600);
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2000);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t2 = r.texts();
+  CHECK_EQ(t2.size(), size_t(1));
+  if (t2.size() == 1) CHECK(t2[0].find(R"("type":"session_new")") != std::string::npos);
+}
+
+TEST("copots: a history reply after the list was closed still confirms the pick") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // pending now
+  r.advance(600);
+  // The user closes the list before the phone answers; the pick stays pending.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(800);
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.press(true);
+  CHECK(!r.hal.mic_on);  // still waiting for the phone
+  r.press(false);
+  r.advance(600);  // the blocked press does not arm a double press
+  r.bridge.on_link_text(R"({"type":"history","items":[{"r":0,"t":"вопрос"}]})");  // it answers
+  r.press(true);
+  CHECK(r.hal.mic_on);  // confirmed: the history is the switch's proof
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
 }
 
 }  // namespace

@@ -1431,7 +1431,8 @@ void App::fill_sessions_rows() {
 
 void App::open_sessions_list() {
   dash_headline_ = tr(i18n::Msg::CopotsSessions);
-  fill_sessions_rows();  // the last snapshot, until the reply replaces it
+  fill_sessions_rows();  // the last snapshot, drawn for VIEWING only: the phone may
+  sessions_live_ = false;  // have renumbered its tokens while the fresh reply flies
   overlay_ = Overlay::Dashboard;
   overlay_until_ = 0;
   dash_scroll_ = 0;
@@ -1460,6 +1461,9 @@ void App::copots_session_new() {
   if (rec_on_) cancel_upload("new session");
   stop_playback();
   dismiss_overlay();
+  // A new chat ends the wait for an older pick's confirmation: whatever the phone
+  // does with the pending switch, the next turn belongs to the fresh chat.
+  session_pending_ = false;
   // The old chat's last reply stays the old chat's: the new one starts blank,
   // and nothing records and nothing is sent to the agent (dialog-controls.md).
   reply_.clear();
@@ -3138,8 +3142,9 @@ void App::tick() {
   }
   // A session pick the phone never answered: the wire cannot tell a refused
   // switch from a lost reply, so the result is shown as indefinite and nothing
-  // is re-sent or invented (dialog-controls.md). PTT stays blocked until the
-  // history arrives, the user closes the list, or the link drops.
+  // is re-sent or invented (dialog-controls.md). The wait ends with the
+  // history reply, a long VOL+ (the new chat ends the old switch), or the
+  // link dropping; a fresh sessions reply never lifts it.
   if (profile_.copots && session_pending_ && elapsed(t, session_sent_at_) >= kSessionConfirmMs &&
       hint_flash_ != tr(i18n::Msg::CopotsNoConfirm)) {
     set_hint_flash(tr(i18n::Msg::CopotsNoConfirm));
@@ -3171,7 +3176,10 @@ void App::tick() {
         set_hint_flash(tr(i18n::Msg::ButtonToStop, {control(profile_.cancel_label)}));
         update_model();
       }
-    } else if (held >= kNewSessionHoldMs) {
+    } else if (held >= kNewSessionHoldMs && !cancel_stop_fired_) {
+      // One hold, one effect: a hold that stopped a turn never slides into a
+      // new chat (or a new session), however long it keeps going — the press
+      // started while a turn ran, and its release is swallowed anyway.
       cancel_long_fired_ = true;
       if (profile_.copots) copots_session_new();  // the stock Pots wire, not the Hermes one
       else start_new_session();
