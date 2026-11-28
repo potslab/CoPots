@@ -179,16 +179,14 @@ int gap_event_cb(ble_gap_event* ev, void*) {
     }
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
       // Numeric comparison of the LE Secure Connections pairing (DISPLAY_YESNO
-      // ↔ the phone's DisplayYesNo). The number the stack computed is logged
-      // for the bench log; the on-screen human check is the app-level SAS
-      // code, so the comparison itself is accepted here.
+      // ↔ the phone's DisplayYesNo). The cube accepts the stack event here;
+      // the user confirms the app-level SAS shown on the pairing screen.
       if (ev->passkey.params.action != BLE_SM_IOACT_NUMCMP) {
         ESP_LOGW(TAG, "passkey action %u not supported: pairing stalls, link drops",
                  ev->passkey.params.action);
         return 0;
       }
-      ESP_LOGI(TAG, "SC numeric comparison: %06" PRIu32 " (accepted; SAS is the app-level check)",
-               ev->passkey.params.numcmp);
+
       ble_sm_io io{};
       io.action = BLE_SM_IOACT_NUMCMP;
       io.numcmp_accept = 1;
@@ -819,7 +817,6 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
     snprintf(code, sizeof(code), "%06" PRIu32, sas);
     sas_shown_ = true;
     deadline_ms_ = now + kPairWindowMs;
-    ESP_LOGI(TAG, "pairing SAS: %s (type it on the phone to confirm)", code);
     if (on_pair_code) on_pair_code(code);  // the D3 pairing screen shows it
     return;
   }
