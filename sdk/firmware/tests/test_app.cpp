@@ -251,9 +251,11 @@ struct Rig {
 
   explicit Rig(const std::string& server = "ws://hermes.local:8765/gadget") : app(hal, profile(server)) {
     hal.camera = &camera;
+    fake.kv["language"] = "en";  // the device ships in Russian; a test says so when it cares
   }
   explicit Rig(hg::DeviceProfile p, bool with_camera = true) : app(hal, std::move(p)) {
     if (with_camera) hal.camera = &camera;
+    fake.kv["language"] = "en";
   }
 
   // A board whose port feeds App::on_motion: it can sleep face down.
@@ -308,7 +310,7 @@ struct Rig {
            (paired ? "true" : "false") + "}");
   }
 
-  // Like bring_online, against a server that offers two Hermes profiles.
+  // Like bring_online, against a server that offers two agent profiles.
   void bring_online_with_profiles(bool paired = true, const std::string& current = "default") {
     app.begin();
     app.on_network(true, "test-wifi");
@@ -317,9 +319,18 @@ struct Rig {
     server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
     server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
            (paired ? "true" : "false") + R"(,"profile":")" + current +
-           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"(","profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   }
 };
+
+// UP is the menu key on this build: a quick press opens the agent grid, or
+// Settings when the phone has offered no roster. Bringing the last reply back
+// is a hold, so the tests that only want the text say so.
+void hold_up(Rig& r, uint32_t ms = 800) {
+  r.app.on_button(hg::Button::Up, true);
+  r.advance(ms);
+  r.app.on_button(hg::Button::Up, false);
+}
 
 }  // namespace
 
@@ -417,13 +428,13 @@ TEST("app: unpaired devices show the pairing code until approved") {
 }
 
 TEST("app: a device a route refuses says so until a new connection or approval") {
-  const std::string asking = "Asking Hermes for a pairing code...";
+  const std::string asking = "Asking Pots for a pairing code...";
   Rig r;
   r.bring_online(true);
   r.server(R"({"type":"unpaired","reason":"routed"})");
   CHECK(r.app.screen() == hg::Screen::Pairing);
   CHECK_EQ(r.app.model().headline, std::string("Refused by a route"));
-  CHECK_EQ(r.app.model().detail, std::string("Remove its route on the Hermes host."));
+  CHECK_EQ(r.app.model().detail, std::string("Remove its route on the Pots host."));
   CHECK_EQ(r.app.model().hint, r.app.device_id());
   CHECK(r.app.console("status").find(R"("unpaired_reason":"routed")") != std::string::npos);
   r.server(R"({"type":"paired"})");
@@ -1455,7 +1466,7 @@ TEST("app: a finished reply stays readable, then the mascot returns; UP brings i
   CHECK_EQ(r.app.model().body, std::string("Here is the answer."));
   r.advance(21000);
   CHECK(r.app.model().hero);
-  r.app.on_button(hg::Button::Up, true);
+  hold_up(r);
   CHECK(!r.app.model().hero);
   CHECK_EQ(r.app.model().body, std::string("Here is the answer."));
 }
@@ -1506,7 +1517,7 @@ TEST("app: once Hermes starts the turn, Thinking waits with the screen lit throu
   lost.server(R"({"type":"ping"})");
   lost.advance(11000);
   CHECK(lost.app.screen() == hg::Screen::Ready);
-  CHECK_EQ(lost.app.model().detail, std::string("No reply from Hermes"));
+  CHECK_EQ(lost.app.model().detail, std::string("No reply from Pots"));
 }
 
 TEST("app: a reply the screen went dark on comes back with the wake until an input meets it") {
@@ -1632,25 +1643,37 @@ TEST("app: hero animation redraws only a slice of the screen") {
   CHECK(rows / flushes < 60);
 }
 
-TEST("app: holding CANCEL starts a new session; a short press still cancels") {
-  Rig r;
-  r.bring_online(true);
+TEST("app: on a turn a short CANCEL sends nothing, and the hold stops the turn") {
+  Rig r(Rig::touch_profile());
+  r.bring_online_with_profiles();
   r.server(R"({"type":"turn.start","turn":"t1"})");
   CHECK(r.app.screen() == hg::Screen::Thinking);
   r.app.on_button(hg::Button::Cancel, true);
   r.advance(200);
   r.app.on_button(hg::Button::Cancel, false);
-  CHECK(r.fake.last("cancel") != nullptr);
+  CHECK(r.fake.last("cancel") == nullptr);  // a short press never discards the answer
   CHECK(r.fake.last("session.new") == nullptr);
+  CHECK(r.app.screen() == hg::Screen::Thinking);
 
-  r.fake.sent.clear();
   r.app.on_button(hg::Button::Cancel, true);
-  r.advance(1000);
+  r.advance(500);
+  CHECK_EQ(r.app.model().hint, std::string("Swipe down to stop"));  // the hold will stop it
+  r.advance(400);  // past the stop hold
+  CHECK(r.fake.last("cancel") != nullptr);
+  CHECK(r.fake.last("session.new") == nullptr);  // one hold, one effect: not yet a new chat
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK(r.fake.last("cancel") != nullptr);  // the release does not send a second one
+}
+
+TEST("app: off a turn, a long CANCEL hold counts down and starts a new session") {
+  Rig r;
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(700);
   CHECK(r.app.model().hint.find("New session in") == 0);  // countdown while holding
   CHECK(r.fake.last("session.new") == nullptr);
-  r.advance(1200);
+  r.advance(1400);
   CHECK(r.fake.last("session.new") != nullptr);  // fires without waiting for release
-  CHECK(r.app.screen() == hg::Screen::Thinking);
   r.app.on_button(hg::Button::Cancel, false);
   CHECK(r.fake.last("cancel") == nullptr);  // the release does not also cancel
 }
@@ -1823,9 +1846,9 @@ TEST("app: long replies page themselves; UP/DOWN pauses the paging") {
 
   r.server(R"({"type":"ping","ts":1})");  // keep the heartbeat alive through the long waits
   int before = r.app.model().scroll;
-  r.app.on_button(hg::Button::Up, true);
+  r.app.on_button(hg::Button::Down, true);  // UP is the menu key on this build; DOWN pages on
   int manual = r.app.model().scroll;
-  CHECK(manual < before);
+  CHECK(manual > before);
   r.advance(12000);
   CHECK_EQ(r.app.model().scroll, manual);  // paused after a manual scroll
   CHECK(!r.app.model().hero);              // and the reply is still on screen
@@ -3988,28 +4011,29 @@ struct EstimatePower : hg::Power {
 };
 }  // namespace
 
-TEST("battery estimate: voltage requires opt-in and selecting percentage produces text only") {
+TEST("battery estimate: the voltage estimate ships on and selecting percentage produces text only") {
   EstimatePower battery;
   Rig r;
   r.hal.power = &battery;
   r.app.begin();
   r.app.tick();
-  CHECK_EQ(int(r.app.model().battery), -1);
+  // A board with a battery shows it out of the box: the estimate defaults to liion.
+  CHECK_EQ(int(r.app.model().battery), 50);
   CHECK(r.fake.kv.find("batt_estimate") == r.fake.kv.end());
-  CHECK_EQ(r.app.console("set battery_display percentage"), std::string("@ok battery_display"));
-  CHECK_EQ(int(r.app.model().battery), -1);
-  r.app.set_sensor("battery_pct", 87);  // demo telemetry is not the header power source
-  r.advance(100);
-  CHECK_EQ(int(r.app.model().battery), -1);
   const int reads = battery.reads;
-  CHECK_EQ(r.app.console("set battery_estimate liion"), std::string("@ok battery_estimate"));
+  CHECK_EQ(r.app.console("set battery_display percentage"), std::string("@ok battery_display"));
   CHECK_EQ(int(r.app.model().battery), 50);
   CHECK(!r.app.model().battery_icon);
   CHECK(r.app.model().battery_text);
   CHECK(!r.app.model().battery_low);  // unknown external power is not inferred to be battery-only
-  CHECK_EQ(battery.reads, reads);  // activation uses the existing raw snapshot
+  CHECK_EQ(battery.reads, reads);  // switching the style uses the existing raw snapshot
+  CHECK_EQ(r.app.console("set battery_estimate off"), std::string("@ok battery_estimate"));
+  CHECK_EQ(int(r.app.model().battery), -1);
+  r.app.set_sensor("battery_pct", 87);  // demo telemetry is not the header power source
+  r.advance(100);
+  CHECK_EQ(int(r.app.model().battery), -1);
   CHECK_EQ(r.fake.kv["battery_display"], std::string("percentage"));
-  CHECK_EQ(r.fake.kv["batt_estimate"], std::string("liion"));
+  CHECK_EQ(r.fake.kv["batt_estimate"], std::string("off"));
 }
 
 TEST("battery estimate: plausible limits, missing inputs and explicit absence control visibility") {
@@ -4130,7 +4154,7 @@ TEST("battery estimate: disabling and clearing hide only the derived value immed
   r.app.console("set battery_estimate liion");
   CHECK_EQ(int(r.app.model().battery), 50);
   CHECK_EQ(r.app.console("set battery_estimate"), std::string("@ok battery_estimate"));
-  CHECK_EQ(int(r.app.model().battery), -1);
+  CHECK_EQ(int(r.app.model().battery), 50);  // cleared falls back to the shipped default
   CHECK(r.fake.kv.find("batt_estimate") == r.fake.kv.end());
   r.app.console("set battery_estimate liion");
   CHECK_EQ(int(r.app.model().battery), 50);
@@ -4147,7 +4171,7 @@ TEST("battery estimate: both settings survive a fresh App and factory reset remo
   r.app.begin();
   r.app.tick();
   r.app.console("set battery_estimate liion");
-  CHECK_EQ(int(r.app.model().battery), -1);  // estimation alone does not turn on the indicator
+  CHECK_EQ(int(r.app.model().battery), 50);  // the icon ships on, so the estimate shows at once
   r.app.console("set battery_display percentage");
   CHECK_EQ(int(r.app.model().battery), 50);
   Rig reboot;
@@ -4172,11 +4196,11 @@ TEST("battery estimate: both settings survive a fresh App and factory reset remo
   reset.app.begin();
   reset.app.tick();
   reset.app.console("set battery_display percentage");
-  CHECK_EQ(int(reset.app.model().battery), -1);
+  CHECK_EQ(int(reset.app.model().battery), 50);  // the factory default is the estimate on
 }
 
 TEST("battery estimate: invalid saved values and rejected writes never activate it") {
-  for (const std::string saved : {"", "off", "unknown", "LIION"}) {
+  for (const std::string saved : {"", "unknown", "LIION"}) {
     EstimatePower battery;
     Rig r;
     r.hal.power = &battery;
@@ -4184,7 +4208,17 @@ TEST("battery estimate: invalid saved values and rejected writes never activate 
     r.fake.kv["batt_estimate"] = saved;
     r.app.begin();
     r.app.tick();
-    CHECK_EQ(int(r.app.model().battery), -1);
+    CHECK_EQ(int(r.app.model().battery), -1);  // anything but "liion" is off
+  }
+  {
+    EstimatePower battery;
+    Rig r;
+    r.hal.power = &battery;
+    r.fake.kv["battery_display"] = "percentage";
+    r.fake.kv["batt_estimate"] = "off";
+    r.app.begin();
+    r.app.tick();
+    CHECK_EQ(int(r.app.model().battery), -1);  // an explicit off is honoured
   }
   EstimatePower battery;
   Rig r;
@@ -4195,12 +4229,12 @@ TEST("battery estimate: invalid saved values and rejected writes never activate 
   for (const char* value : {"on", "LIION", "true", "liion extra"}) {
     CHECK_EQ(r.app.console(std::string("set battery_estimate ") + value),
              std::string("@error battery_estimate must be off or liion"));
-    CHECK_EQ(int(r.app.model().battery), -1);
+    CHECK_EQ(int(r.app.model().battery), 50);  // the shipped default still stands
     CHECK(r.fake.kv.find("batt_estimate") == r.fake.kv.end());
   }
   r.fake.storage_full = true;
-  CHECK_EQ(r.app.console("set battery_estimate liion"), std::string("@error could not save battery_estimate"));
-  CHECK_EQ(int(r.app.model().battery), -1);
+  CHECK_EQ(r.app.console("set battery_estimate off"), std::string("@error could not save battery_estimate"));
+  CHECK_EQ(int(r.app.model().battery), 50);
   CHECK(r.fake.kv.find("batt_estimate") == r.fake.kv.end());
   r.fake.storage_full = false;
   r.app.console("set battery_estimate liion");
@@ -4222,12 +4256,12 @@ TEST("battery estimate: Power-page selection uses the display value and changes 
   CHECK(r.app.open_settings());
   for (int i = 0; i < 9; ++i) r.app.console("cancel");  // Camera sits before Info and Power
   r.app.console("talk"); r.app.console("release");
-  CHECK_EQ(r.fake.kv["battery_display"], std::string("icon"));
-  CHECK_EQ(int(r.app.model().battery), 50);
-  CHECK(r.app.model().battery_icon && !r.app.model().battery_text);
-  r.app.console("talk"); r.app.console("release");
   CHECK_EQ(r.fake.kv["battery_display"], std::string("percentage"));
+  CHECK_EQ(int(r.app.model().battery), 50);
   CHECK(!r.app.model().battery_icon && r.app.model().battery_text);
+  r.app.console("talk"); r.app.console("release");
+  CHECK_EQ(r.fake.kv["battery_display"], std::string("both"));
+  CHECK(r.app.model().battery_icon && r.app.model().battery_text);
   CHECK_EQ(r.fake.kv["batt_estimate"], std::string("liion"));
 }
 
@@ -4286,7 +4320,7 @@ TEST("battery estimate: raw status and gateway telemetry remain unestimated, inc
   CHECK(state && (*state)["sensors"]["battery_percent"].is_null());
 }
 
-TEST("battery indicator: off by default, follows readings once chosen, and each select picks the next style") {
+TEST("battery indicator: ships as an icon, follows readings, and each select picks the next style") {
   struct Battery : hg::Power {
     hg::PowerStatus status{true, 3850, 65, false, false};
     std::optional<hg::PowerStatus> read() override { return status; }
@@ -4295,7 +4329,7 @@ TEST("battery indicator: off by default, follows readings once chosen, and each 
   Rig r;
   r.hal.power = &battery;
   r.bring_online(true);
-  CHECK_EQ(int(r.app.model().battery), -1);  // off until the user picks a style
+  CHECK_EQ(int(r.app.model().battery), 65);  // a battery board shows the icon out of the box
   CHECK(r.fake.kv.find("battery_display") == r.fake.kv.end());
   CHECK_EQ(r.app.console("set battery_display both"), std::string("@ok battery_display"));
   CHECK_EQ(int(r.app.model().battery), 65);
@@ -4355,8 +4389,7 @@ TEST("battery indicator: the battery page offers it only when a percentage can a
   for (int i = 0; i < 9; ++i) r.app.console("cancel");  // Camera sits before Info and Power
   CHECK_EQ(r.app.model().detail, std::string("Battery and power"));
   for (const auto& reading : {std::optional<hg::PowerStatus>{},                                      // no readings
-                              std::optional<hg::PowerStatus>{hg::PowerStatus{false, std::nullopt, 0, false, true}},  // no battery
-                              std::optional<hg::PowerStatus>{hg::PowerStatus{true, 3850, std::nullopt, false, false}}}) {  // no percentage
+                              std::optional<hg::PowerStatus>{hg::PowerStatus{false, std::nullopt, 0, false, true}}}) {  // no battery
     battery.status = reading;
     r.advance(5000);
     CHECK(r.app.model().body.find("Indicator") == std::string::npos);
@@ -4364,11 +4397,12 @@ TEST("battery indicator: the battery page offers it only when a percentage can a
     CHECK(r.fake.kv.find("battery_display") == r.fake.kv.end());  // a select changes nothing
     CHECK_EQ(r.app.model().detail, std::string("Battery and power"));
   }
-  battery.status = hg::PowerStatus{true, 3850, 65, false, false};
+  // A bare voltage is a percentage here: the estimate is on by default, so the row appears.
+  battery.status = hg::PowerStatus{true, 3850, std::nullopt, false, false};
   r.advance(5000);
-  CHECK(r.app.model().body.find("Indicator: Off") != std::string::npos);
+  CHECK(r.app.model().body.find("Indicator: Icon") != std::string::npos);
   r.app.console("talk"); r.app.console("release");
-  CHECK_EQ(r.fake.kv["battery_display"], std::string("icon"));
+  CHECK_EQ(r.fake.kv["battery_display"], std::string("percentage"));
 }
 
 TEST("battery indicator: touch screens say tap") {
@@ -4382,7 +4416,7 @@ TEST("battery indicator: touch screens say tap") {
   r.app.open_settings();
   for (int i = 0; i < 9; ++i) r.app.console("cancel");  // Camera sits before Info and Power
   CHECK_EQ(r.app.model().detail, std::string("Battery and power"));
-  CHECK(r.app.model().body.find("Indicator: Off\nTap to change") != std::string::npos);
+  CHECK(r.app.model().body.find("Indicator: Icon\nTap to change") != std::string::npos);
 }
 
 TEST("battery indicator: boards without a power driver have no battery page") {
@@ -4896,7 +4930,7 @@ TEST("phone: boards without Bluetooth have no phone item, command or status") {
   r.bring_online(true);
   CHECK(r.app.open_settings());
   CHECK(!find_setting(r, "Phone app"));
-  CHECK(find_setting(r, "Back to Hermes"));  // the items around it are still reachable
+  CHECK(find_setting(r, "Back to Pots"));  // the items around it are still reachable
   r.app.console("settings close");
   CHECK_EQ(r.app.console("phone"), std::string("@error Bluetooth is not enabled on this board"));
   CHECK_EQ(r.app.console("phone pair"), std::string("@error Bluetooth is not enabled on this board"));
@@ -5264,72 +5298,91 @@ TEST("dashboard: touch boards open it with a swipe down") {
 // ---------------------------------------------------------------------------
 // Language of the device's own text (hg/i18n.hpp)
 
-TEST("language: English by default, and set language switches the device's own text") {
+TEST("language: Russian is what the device ships in, and set language switches its own text") {
   Rig r;
+  r.fake.kv.erase("language");  // the shipped default, not the English the other tests pin
   r.bring_online(true);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
-  CHECK_EQ(r.app.model().hint, std::string("hold TALK to talk"));
-  CHECK(r.app.model().lang == hg::i18n::Lang::En);
-  CHECK_EQ(r.app.console("set language ru"), std::string("@ok language"));
-  CHECK_EQ(r.fake.kv["language"], std::string("ru"));
-  CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
-  CHECK_EQ(r.app.model().headline, std::string("Я, Хер Потс - чем помочь?"));
-  CHECK_EQ(r.app.model().detail, std::string("Спроси о чём угодно"));
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
   CHECK_EQ(r.app.model().hint, std::string("держи TALK, чтобы говорить"));
-  CHECK_EQ(r.app.console("get language"), std::string(R"(@value {"key":"language","value":"ru"})"));
-  // An empty value goes back to English.
+  CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
+  CHECK_EQ(r.app.console("set language en"), std::string("@ok language"));
+  CHECK_EQ(r.fake.kv["language"], std::string("en"));
+  CHECK(r.app.model().lang == hg::i18n::Lang::En);
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
+  CHECK_EQ(r.app.model().hint, std::string("hold TALK to talk"));
+  CHECK_EQ(r.app.console("get language"), std::string(R"(@value {"key":"language","value":"en"})"));
+  // An empty value goes back to the shipped default.
   CHECK_EQ(r.app.console("set language"), std::string("@ok language"));
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
 }
 
 TEST("language: an unknown code is refused and changes nothing") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.console("set language xx"), std::string("@error language must be one of: en es auto"));
-  CHECK_EQ(r.app.console("set language ES"), std::string("@error language must be one of: en es auto"));
-  CHECK(r.fake.kv.find("language") == r.fake.kv.end());
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
-  // A stored value this firmware doesn't know (from a newer one) reads as English.
+  CHECK_EQ(r.app.console("set language xx"), std::string("@error language must be one of: en ru auto"));
+  CHECK_EQ(r.app.console("set language ES"), std::string("@error language must be one of: en ru auto"));
+  CHECK_EQ(r.fake.kv["language"], std::string("en"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
+  // A stored value this firmware doesn't know (from a newer one) reads as the shipped default.
   r.fake.kv["language"] = "xx";
   r.app.console("set volume 50");  // reloads the settings
-  CHECK(r.app.model().lang == hg::i18n::Lang::En);
+  CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
 }
 
 TEST("language: the choice survives a restart") {
   Rig r;
   r.bring_online(true);
-  r.app.console("set language es");
+  r.app.console("set language ru");
   hg::App again(r.hal, Rig::profile("ws://hermes.local:8765/gadget"));
   again.begin();
   CHECK(again.screen() == hg::Screen::Boot);
-  CHECK_EQ(again.model().detail, std::string("iniciando - fw 1.2.3"));
+  CHECK_EQ(again.model().detail, std::string("старт — fw 1.2.3"));
 }
 
 TEST("language: the settings menu has a Language item that steps through the languages") {
   Rig r;
+  r.fake.kv["language"] = "ru";  // this one reads the menu it is stepping through
   r.bring_online(true);
   CHECK(r.app.open_settings());
-  CHECK(find_setting(r, "Language"));
-  CHECK(r.app.model().body.find("English") != std::string::npos);
+  // The label is bilingual ("Language / Язык" in English), so match on the half
+  // that stays put whatever language the menu is drawn in.
+  auto row_of = [&r](const char* needle) {
+    const auto& rows = r.app.model().settings;
+    for (size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].label.find(needle) != std::string::npos) return int(i);
+    return -1;
+  };
+  const int lang = row_of("Language");
+  CHECK(lang > 0);
+  if (lang <= 0) return;
+  for (int i = 0; i < lang; ++i) {  // walk the cursor down to it
+    r.app.on_button(hg::Button::Down, true);
+    r.app.on_button(hg::Button::Down, false);
+  }
+  CHECK_EQ(r.app.model().detail, std::string("Язык / Language"));
+  CHECK(r.app.model().body.find("Русский") != std::string::npos);
+  // Russian -> auto -> English -> back to Russian.
   r.app.console("talk");
   r.app.console("release");
-  CHECK_EQ(r.fake.kv["language"], std::string("es"));
-  CHECK(r.app.settings_open());  // still on the same item, now in Spanish
-  CHECK_EQ(r.app.model().headline, std::string("Ajustes"));
-  CHECK_EQ(r.app.model().detail, std::string("Idioma / Language"));  // the way back stays readable
-  CHECK(r.app.model().body.find("Español") != std::string::npos);
-  r.app.console("talk");
-  r.app.console("release");
-  CHECK_EQ(r.fake.kv["language"], std::string("auto"));  // after the last translation: follow Hermes
-  CHECK_EQ(r.app.model().detail, std::string("Language"));  // this Hermes named no language: English
-  CHECK(r.app.model().body.find("Automatic, as Hermes: English") != std::string::npos);
+  CHECK_EQ(r.fake.kv["language"], std::string("auto"));  // after the last translation: follow Pots
+  CHECK(r.app.model().body.find("Авто, как у Pots: Русский") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
   CHECK_EQ(r.fake.kv["language"], std::string("en"));
+  CHECK(r.app.settings_open());  // still on the same item, now in English
+  CHECK_EQ(r.app.model().headline, std::string("Settings"));
   CHECK_EQ(r.app.model().detail, std::string("Language"));
+  CHECK(r.app.model().body.find("English") != std::string::npos);
+  r.app.console("talk");
+  r.app.console("release");
+  CHECK_EQ(r.fake.kv["language"], std::string("ru"));
+  CHECK_EQ(r.app.model().detail, std::string("Язык / Language"));  // the way back stays readable
+  r.app.console("talk");
+  r.app.console("release");
+  CHECK_EQ(r.fake.kv["language"], std::string("auto"));
   // Every other item is still reachable after it.
-  CHECK(find_setting(r, "Back to Hermes"));
-  CHECK(find_setting(r, "Speaker volume"));
+  CHECK(row_of("Назад к Pots") > 0);  // auto resolved to Russian, so the menu is too
+  CHECK(row_of("Громкость") == 0);
 }
 
 TEST("language: the agent can set it through the screen.language action") {
@@ -5346,61 +5399,61 @@ TEST("language: the agent can set it through the screen.language action") {
     }
   }
   CHECK(listed);
-  r.server(R"({"type":"action","id":"l1","name":"screen.language","args":{"language":"es"}})");
+  r.server(R"({"type":"action","id":"l1","name":"screen.language","args":{"language":"ru"}})");
   const Value* res = r.fake.last("action.result");
-  CHECK(res && (*res)["ok"].as_bool() && (*res)["result"]["language"].as_string() == "es");
-  CHECK_EQ(r.app.model().headline, std::string("Hola, soy Hermes"));
+  CHECK(res && (*res)["ok"].as_bool() && (*res)["result"]["language"].as_string() == "ru");
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
   r.server(R"({"type":"action","id":"l2","name":"screen.language","args":{"language":"klingon"}})");
   res = r.fake.last("action.result");
-  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en es auto");
+  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en ru auto");
   r.server(R"({"type":"action","id":"l3","name":"screen.language","args":{}})");
   res = r.fake.last("action.result");
   CHECK(res && !(*res)["ok"].as_bool());
-  CHECK_EQ(r.fake.kv["language"], std::string("es"));
+  CHECK_EQ(r.fake.kv["language"], std::string("ru"));
 }
 
 TEST("language: a touch board's control phrase is translated with the rest") {
   Rig r(Rig::touch_profile());
   r.bring_online(true);
-  r.app.console("set language es");
-  CHECK_EQ(r.app.model().hint, std::string("Mantén la pantalla y habla"));
+  r.app.console("set language ru");
+  CHECK_EQ(r.app.model().hint, std::string("Держи: говорить"));
   r.app.on_button(hg::Button::Talk, true);
   CHECK(r.app.screen() == hg::Screen::Listening);
-  CHECK_EQ(r.app.model().headline, std::string("Escuchando"));
-  CHECK_EQ(r.app.model().detail, std::string("Suelta para enviar"));
-  CHECK_EQ(r.app.model().hint, std::string("Desliza: descartar"));
+  CHECK_EQ(r.app.model().headline, std::string("Слушаю"));
+  CHECK_EQ(r.app.model().detail, std::string("Подними палец — отправить"));
+  CHECK_EQ(r.app.model().hint, std::string("Свайп вниз — отмена записи"));
 }
 
 TEST("language: the dashboard's headings and states are translated") {
   Rig r;
   r.bring_online(true);
-  r.app.console("set language es");
+  r.app.console("set language ru");
   r.server(kDashboard);
   tap_cancel(r);
   CHECK(r.app.screen() == hg::Screen::Dashboard);
   const auto& rows = r.app.model().dash;
   CHECK_EQ(rows.size(), size_t(7));
   if (rows.size() != 7) return;
-  CHECK_EQ(rows[0].label, std::string("Sesiones de Hermes"));
-  CHECK_EQ(rows[1].value, std::string("ocupada"));
-  CHECK(rows[2].value == "aprobar" && rows[2].tone == hg::DashRow::Tone::Waiting);
-  CHECK_EQ(rows[3].value, std::string("en reposo"));
-  CHECK_EQ(rows[4].label, std::string("Estado"));
+  CHECK_EQ(rows[0].label, std::string("Сессии Pots"));
+  CHECK_EQ(rows[1].value, std::string("занят"));
+  CHECK(rows[2].value == "одобрение" && rows[2].tone == hg::DashRow::Tone::Waiting);
+  CHECK_EQ(rows[3].value, std::string("свободен"));
+  CHECK_EQ(rows[4].label, std::string("Статус"));
   CHECK_EQ(rows[5].value, std::string("up"));  // a tile's value is the user's own text
-  CHECK_EQ(r.app.model().headline, std::string("Esperan: 1"));
-  CHECK_EQ(r.app.model().hint, std::string("CANCEL: cerrar"));
+  CHECK_EQ(r.app.model().headline, std::string("1 ждут"));
+  CHECK_EQ(r.app.model().hint, std::string("CANCEL — закрыть"));
 }
 
 TEST("language: the status report keeps its English reason while the screen translates it") {
   Rig r("");
-  r.app.console("set language es");
+  r.app.console("set language ru");
   r.app.begin();
   r.app.on_network(true);
   r.advance(1000);
   CHECK(r.app.screen() == hg::Screen::Error);
-  CHECK_EQ(r.app.model().headline, std::string("Falta configurar"));
-  CHECK(r.app.model().detail.rfind("No hay servidor de Hermes configurado", 0) == 0);
-  CHECK(r.app.console("status").find("No Hermes server configured") != std::string::npos);
+  CHECK_EQ(r.app.model().headline, std::string("Нужна настройка"));
+  CHECK(r.app.model().detail.rfind("Сервер Pots не настроен", 0) == 0);
+  CHECK(r.app.console("status").find("No Pots server configured") != std::string::npos);
 }
 
 TEST("profiles: hello offers switching; welcome brings the roster") {
@@ -5421,11 +5474,16 @@ TEST("profiles: hello offers switching; welcome brings the roster") {
 TEST("profiles: settings ask Hermes for the next profile and keep what it confirms") {
   Rig r;
   r.bring_online_with_profiles();
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(r.app.open_settings());
-  CHECK(find_setting(r, "Hermes profile"));
-  CHECK(r.app.model().body.find("Hermes") != std::string::npos);
-  r.app.console("talk");
+  CHECK(find_setting(r, "Pots profile"));
+  CHECK(r.app.model().body.find("Pots") != std::string::npos);
+  r.app.console("talk");  // the row opens the grid, as a quick press of UP does
+  r.app.console("release");
+  CHECK(r.app.profile_picker_open());
+  r.app.on_button(hg::Button::Down, true);  // the cursor to the next profile
+  r.app.on_button(hg::Button::Down, false);
+  r.app.console("talk");  // TALK asks Hermes for it
   r.app.console("release");
   const Value* select = r.fake.last("profile.select");
   CHECK(select != nullptr);
@@ -5433,7 +5491,8 @@ TEST("profiles: settings ask Hermes for the next profile and keep what it confir
   CHECK(r.fake.kv.count("profile") == 0);  // nothing changes until Hermes confirms
   r.server(R"({"type":"profile","profile":"ops"})");
   CHECK_EQ(r.fake.kv["profile"], std::string("ops"));
-  CHECK(r.app.model().body.find("Ops") != std::string::npos);
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));  // the greeting names it
+  CHECK(r.app.model().detail.find("Ops") != std::string::npos);   // and the notice says so
   r.server(R"({"type":"profile","profile":"ops","error":"busy"})");  // a refusal keeps the current one
   CHECK_EQ(r.app.agent_profile(), std::string("ops"));
 
@@ -5452,7 +5511,7 @@ TEST("profiles: without a roster the settings menu has no profile entry") {
   Rig r;
   r.bring_online(true);
   CHECK(r.app.open_settings());
-  CHECK(!find_setting(r, "Hermes profile"));
+  CHECK(!find_setting(r, "Pots profile"));
   CHECK(!r.app.next_agent_profile());
 }
 
@@ -5657,7 +5716,8 @@ TEST("profiles: buttons show Change in Settings, tap-to-talk the swipe; one prof
   buttons.bring_online_with_profiles();
   CHECK_EQ(buttons.app.model().detail, std::string("Change in Settings"));
   CHECK(!buttons.app.model().name_target);
-  CHECK(!buttons.app.open_profile_picker());  // the settings item steps through profiles instead
+  CHECK(buttons.app.open_profile_picker());  // the row opens the grid, as UP does
+  CHECK(buttons.app.profile_picker_open());
 
   Rig tap(Rig::touch_profile());
   tap.bring_online_with_profiles();
@@ -5670,7 +5730,7 @@ TEST("profiles: buttons show Change in Settings, tap-to-talk the swipe; one prof
   single.bring_online(true);
   single.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default",)"
                 R"("profiles":[{"id":"default","name":"Hermes"}]})");
-  CHECK_EQ(single.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(single.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(single.app.model().detail.find("name") == std::string::npos);
   CHECK(single.app.model().detail.find("Settings") == std::string::npos);
   CHECK_EQ(name_point(single).first, -1);
@@ -5753,7 +5813,7 @@ TEST("profiles: no answer to a switch reconnects, and the welcome says which pro
   r.app.on_transport_open();
   r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
   r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,"profile":"ops",)"
-           R"("profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"("profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   CHECK_EQ(r.app.agent_profile(), std::string("ops"));  // the switch had happened after all
   CHECK(r.app.open_profile_picker());
 }
@@ -6050,12 +6110,12 @@ TEST("profiles: the grid ends with a Settings cell that opens Settings, pages li
     CHECK(r.fake.last("profile.select") == nullptr);  // no switch asked for
     CHECK_EQ(r.app.agent_profile(), std::string("p1"));
   }
-  // In Spanish it reads Ajustes, as the settings menu does.
-  Rig es(Rig::touch_profile());
-  es.fake.kv["language"] = "es";
-  welcome_with_roster(es, 3);
-  CHECK(es.app.open_profile_picker());
-  CHECK_EQ(es.app.model().dash.back().label, std::string("Ajustes"));
+  // Russian is the other catalogue: the Settings cell reads Настройки there.
+  Rig ru(Rig::touch_profile());
+  ru.fake.kv["language"] = "ru";
+  welcome_with_roster(ru, 3);
+  CHECK(ru.app.open_profile_picker());
+  CHECK_EQ(ru.app.model().dash.back().label, std::string("Настройки"));
   // Few profiles: Settings takes a cell of the small grid too (three and Settings fill a 2x2).
   Rig few(Rig::touch_profile());
   few.fake.make_panel(410, 486, false);
@@ -6190,7 +6250,7 @@ TEST("language: auto follows the language Hermes names in welcome") {
   r.fake.kv["language"] = "auto";
   welcome_with_language(r, "ru");
   CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
-  CHECK_EQ(r.app.model().headline, std::string("Я, Хер Потс - чем помочь?"));
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
   // A region or script falls back to its language; case and underscores don't matter.
   for (const char* id : {"ru-RU", "RU_RU", "ru-419"}) {
     Rig other;
@@ -6206,7 +6266,7 @@ TEST("language: auto is English when Hermes names none, or one this firmware lac
     r.fake.kv["language"] = "auto";
     welcome_with_language(r, id);
     CHECK(r.app.model().lang == hg::i18n::Lang::En);
-    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   }
 }
 
@@ -6248,7 +6308,7 @@ namespace {
 // A face message (docs/protocol.md#faces) whose every bitmap byte is `ink`.
 std::string face_message(const std::string& profile, const std::string& hash, uint8_t ink = 0xff,
                          std::vector<int> anchors = {607, 293, 262, 620, 801, 107, 396, 508, 586, 649}) {
-  std::vector<uint8_t> data(3 * (512 + 1152 + 2592 + 4608), ink);
+  std::vector<uint8_t> data(hg::mascot::face_bytes(), ink);
   for (int v : anchors) {
     data.push_back(static_cast<uint8_t>(v & 0xff));
     data.push_back(static_cast<uint8_t>(v >> 8));
@@ -6440,7 +6500,7 @@ TEST("faces: a reconnect keeps the face only when the welcome names it") {
     const std::string held = hello ? (*hello)["face"].as_string() : "";
     r.server(R"({"type":"challenge","nonce":"bjI=","enrolled":true})");
     r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,)" + named +
-             R"("profile":"ops","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+             R"("profile":"ops","profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
     return held;
   };
   r.server(face_message("ops", "a1"));
@@ -6470,7 +6530,7 @@ TEST("faces: another profile shows the mascot until its own face arrives") {
   r.app.on_transport_open();
   r.server(R"({"type":"challenge","nonce":"bjI=","enrolled":true})");
   r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,"profile":"ops",)"
-           R"("profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"("profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   CHECK(r.app.model().face == nullptr);
 }
 
@@ -7119,6 +7179,7 @@ TEST("clock: it gives way to whatever needs the screen, and comes back after a n
   CHECK(!r.app.clock_showing());
   CHECK_EQ(r.fake.brightness, 100);
   r.app.on_button(hg::Button::Cancel, true);
+  r.advance(900);  // the hold stops the turn; a short press no longer does
   r.app.on_button(hg::Button::Cancel, false);  // cancelled: a hint flashes
   r.advance(2000);
   CHECK(r.app.screen() == hg::Screen::Ready);
@@ -7315,7 +7376,7 @@ TEST("clock: the settings item cycles Off, 30 s, 1 min, 2 min and 5 min") {
   CHECK_EQ(r.app.model().body, std::string("Off\nSelect to show a clock after a rest."));
 }
 
-TEST("clock: the face's strings in 12- and 24-hour time and in Spanish") {
+TEST("clock: the face's strings in 12- and 24-hour time") {
   Rig r;
   r.fake.backlight = true;
   r.bring_online(true);
@@ -7335,14 +7396,11 @@ TEST("clock: the face's strings in 12- and 24-hour time and in Spanish") {
   CHECK(r.app.screen() != hg::Screen::Clock);  // a setting change ends the clock
   r.advance(6000);
   CHECK_EQ(r.app.model().clock_time, std::string("00:05"));
-  CHECK_EQ(r.app.console("set language es"), std::string("@ok language"));
+  // Spanish is not a catalogue this firmware carries any more: the setting refuses it.
+  CHECK_EQ(r.app.console("set language es"), std::string("@error language must be one of: en ru auto"));
   r.advance(6000);
   CHECK(r.app.screen() == hg::Screen::Clock);
-  CHECK_EQ(r.app.model().clock_date, std::string("DOM 25 OCT"));
-  r.fake.wall = kWallSaturday;
-  r.advance(200);
-  CHECK_EQ(r.app.model().clock_date, std::string("SÁB 24 OCT"));
-  CHECK_EQ(r.app.model().clock_time, std::string("09:41"));
+  CHECK_EQ(r.app.model().clock_date, std::string("SUN OCT 25"));
 }
 
 namespace {
@@ -8096,7 +8154,7 @@ TEST("double press: a press that answers a question or selects Back in the menu 
   Rig menu;
   menu.bring_online_with_profiles(true, "ops");
   CHECK(menu.app.open_settings());
-  CHECK(find_setting(menu, "Back to Hermes"));
+  CHECK(find_setting(menu, "Back to Pots"));
   press_talk(menu, 60);
   CHECK(!menu.app.settings_open());
   menu.advance(100);
@@ -8205,15 +8263,15 @@ TEST("settings list: every offered item is a row with its icon and state, and th
   const int mic = settings_row(r, "Microphone check");
   CHECK(mic > 0 && rows[static_cast<size_t>(mic)].kind == hg::SettingRow::Kind::Action);
   CHECK(rows[static_cast<size_t>(mic)].value.empty());
-  CHECK_EQ(rows.back().label, std::string("Back to Hermes"));
+  CHECK_EQ(rows.back().label, std::string("Back to Pots"));
   CHECK(settings_row(r, "Power off") < 0);  // not offered on this board: no row
   // Buttons move the selection; the model's detail and body follow it.
   r.app.on_button(hg::Button::Down, true);
   CHECK_EQ(r.app.model().settings_sel, 1);
   CHECK_EQ(r.app.model().detail, std::string("Screen brightness"));
-  // Spanish: the short talk mode value is translated too.
-  r.app.console("set language es");
-  CHECK_EQ(r.app.model().settings[static_cast<size_t>(talk)].value, std::string("Mantener"));
+  // Spanish is refused: only the catalogues the firmware carries are accepted.
+  CHECK_EQ(r.app.console("set language es"), std::string("@error language must be one of: en ru auto"));
+  CHECK_EQ(r.app.model().settings[static_cast<size_t>(talk)].value, std::string("Hold"));
 }
 
 TEST("settings list: the battery alert and charging items have their icons and switches") {
@@ -8293,7 +8351,7 @@ TEST("settings list: buttons scroll the list smoothly to the selection, and back
   CHECK(r.app.open_settings());
   CHECK_EQ(r.app.model().settings_scroll, 0);
   r.app.on_button(hg::Button::Up, true);  // wraps to the last row, Back
-  CHECK_EQ(r.app.model().detail, std::string("Back to Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("Back to Pots"));
   CHECK_EQ(r.app.model().settings_scroll, 0);  // nothing jumps: the list eases there
   std::vector<int> path;
   for (int i = 0; i < 30; ++i) {
@@ -8478,7 +8536,7 @@ TEST("settings list: a slider opens on the first tap, then a tap or a drag on it
 
 TEST("settings list: a value cut short on its row keeps its full text in the description") {
   FakeHal display;
-  display.make_panel(240, 135);
+  display.make_panel(128, 128);  // narrow: the long value is cut on the row
   hg::Ui ui(display);
   const auto selected_h = [&](const std::string& value) {
     hg::UiModel m;
@@ -8495,7 +8553,7 @@ TEST("settings list: a value cut short on its row keeps its full text in the des
   };
   // "English" fits beside the label, so the description drops the repeat; the long
   // value is cut on the row, so its full line stays in the description.
-  CHECK(selected_h("Automatic, as Hermes: English") > selected_h("English"));
+  CHECK(selected_h("Automatic, as Pots: English") > selected_h("English"));
 }
 
 TEST("settings list: a tap while the list eases changes the row that was under the finger") {
@@ -8505,7 +8563,7 @@ TEST("settings list: a tap while the list eases changes the row that was under t
   CHECK(r.app.open_settings());
   hg::TouchGestures touch(r.app);
   r.app.on_button(hg::Button::Up, true);  // to the last item: the list starts easing to the end
-  CHECK_EQ(r.app.model().detail, std::string("Back to Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("Back to Pots"));
   const int last = r.app.model().settings_sel;
   // A row in the middle of the screen, as it is now.
   const int x = r.fake.width / 2, y = r.fake.height / 2;
@@ -9263,7 +9321,9 @@ TEST("recording buffer: a new session drops a recording still uploading") {
   CHECK(r.fake.last("session.new") != nullptr);
   const Value* cancel = r.fake.last("audio.cancel");
   CHECK(cancel && (*cancel)["stream"].as_int() == stream);
-  CHECK(cancel && (*cancel)["reason"].as_string() == "new session");
+  // The hold stops the turn first (at kStopTurnHoldMs), and that is what drops the upload;
+  // the new chat that follows has nothing left to drop.
+  CHECK(cancel && (*cancel)["reason"].as_string() == "cancelled");
   const size_t before = r.fake.sent_binary.size();
   r.fake.refuse_binary = false;
   r.advance(500);
@@ -9315,7 +9375,7 @@ TEST("recording buffer: once its audio.end goes, the Thinking timeout is the sho
     r.server(R"({"type":"ping","ts":1})");
   }
   CHECK(!r.app.in_turn());
-  CHECK_EQ(r.app.model().detail, std::string("No reply from Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("No reply from Pots"));
 }
 
 // The camera mode: the settings menu's Camera item riding hg::Camera (CoreS3, #294 PR 1).
@@ -10093,7 +10153,7 @@ TEST("choice: a question longer than the header wraps above the answers, whole, 
     };
     const std::vector<uint16_t> whole = shown(question);
     CHECK(r.app.screen() == hg::Screen::Choice);
-    CHECK_EQ(r.app.model().headline, std::string("Hermes asks"));
+    CHECK_EQ(r.app.model().headline, std::string("Pots asks"));
     CHECK_EQ(r.app.model().detail, question);
     question.back() = 'i';
     CHECK(shown(question) != whole);
@@ -10234,8 +10294,8 @@ TEST("widgets: they arrive quietly; DOWN opens and pages them, UP goes back, and
   r.server(kWidgets);
   CHECK(r.app.screen() == hg::Screen::Ready);  // data, not a screen takeover
   CHECK(!r.app.widgets_open());
-  press(r, hg::Button::Up);
-  CHECK(r.app.screen() == hg::Screen::Ready);  // UP is still the last reply's key
+  hold_up(r);
+  CHECK(r.app.screen() == hg::Screen::Ready);  // a held UP is the last reply's key
 
   press(r, hg::Button::Down);
   CHECK(r.app.screen() == hg::Screen::Widget);
@@ -10255,7 +10315,7 @@ TEST("widgets: they arrive quietly; DOWN opens and pages them, UP goes back, and
   press(r, hg::Button::Down);
   CHECK(m.widget.kind == hg::Widget::Kind::List);
   CHECK_EQ(m.widget.items.size(), size_t(2));
-  CHECK_EQ(m.widget.items[1], std::string("11:30 Dentist"));
+  if (m.widget.items.size() > 1) CHECK_EQ(m.widget.items[1], std::string("11:30 Dentist"));
   press(r, hg::Button::Down);
   CHECK(m.widget.kind == hg::Widget::Kind::Headline);
   CHECK(m.widget.value == "Blue in Green" && m.widget.text == "Miles Davis");
@@ -10347,8 +10407,8 @@ TEST("widgets: a reply on screen keeps DOWN for scrolling; talking, a question o
   CHECK(!r.app.widgets_open());
   r.advance(21000);  // the text gave way to the mascot
   CHECK(r.app.model().hero);
-  press(r, hg::Button::Up);
-  CHECK(!r.app.model().hero);  // UP brings the last reply back, as before
+  hold_up(r);
+  CHECK(!r.app.model().hero);  // a held UP brings the last reply back
   r.server(R"({"type":"ping"})");
   r.advance(21000);
   press(r, hg::Button::Down);
@@ -10765,7 +10825,7 @@ TEST("interpret: hello says the device draws interpreter mode") {
 TEST("interpret: the idle screen names the languages until Hermes turns the mode off") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   r.server(R"({"type":"interpret","on":true,"label":"ES > EN"})");
   CHECK(r.app.screen() == hg::Screen::Ready);
   CHECK_EQ(r.app.model().headline, std::string("ES > EN"));
@@ -10775,7 +10835,7 @@ TEST("interpret: the idle screen names the languages until Hermes turns the mode
   r.server(R"({"type":"interpret","on":true,"label":"EN > ES"})");
   CHECK_EQ(r.app.model().headline, std::string("EN > ES"));
   r.server(R"({"type":"interpret","on":false})");
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(r.app.status_json().find("\"interpret\"") == std::string::npos);
 }
 
@@ -10814,7 +10874,7 @@ TEST("interpret: the translation is drawn large with what was said above it") {
   r.server(R"({"type":"turn.start","turn":"a3"})");
   r.server(R"({"type":"reply","turn":"a3","text":"Good morning"})");
   CHECK_EQ(int(r.app.model().body_scale), 0);
-  CHECK_EQ(r.app.model().headline, std::string("Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Pots"));
 }
 
 TEST("interpret: a short CANCEL press asks Hermes to switch who speaks next") {
@@ -10847,7 +10907,7 @@ TEST("interpret: holding CANCEL counts down and asks to leave the mode, never fo
   r.server(R"({"type":"interpret","on":false})");
   r.server(R"({"type":"turn.end","turn":"","outcome":"cancelled"})");
   CHECK(r.app.screen() == hg::Screen::Ready);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   // Outside the mode the same hold asks for a new session.
   r.app.on_button(hg::Button::Cancel, true);
   r.advance(2200);
@@ -10996,10 +11056,11 @@ TEST("interpret: the owner's last reply and card are gone when the mode starts; 
   CHECK_EQ(r.app.model().headline, std::string("ES > EN"));
   CHECK_EQ(r.app.model().body, std::string(""));
   CHECK_EQ(r.app.model().detail, std::string("Interpreter"));
-  r.app.on_button(hg::Button::Up, true);  // and UP has no last reply to bring back
-  r.app.on_button(hg::Button::Up, false);
+  // A held UP brings the last reply back — and the mode left none to bring: the mascot stays.
+  hold_up(r);
   CHECK(r.app.model().hero);
   CHECK_EQ(r.app.model().body, std::string(""));
+  r.app.close_settings();  // the release opened the menu, as a tap on UP does
 
   // A translation is the mode's own: the label update that follows it leaves it up.
   r.server(R"({"type":"turn.start","turn":"a1"})");
@@ -11045,3 +11106,49 @@ TEST("interpret: an owner's notice and working-state phrase are gone when the mo
   CHECK(r.app.model().detail.find("bank") == std::string::npos);
   CHECK(r.app.model().body.find("bank") == std::string::npos);
 }
+
+
+TEST("zz dbg interpret") {
+  Rig r;
+  r.bring_online(true);
+  auto st=[&](const char*t){std::printf("  %-10s screen=%d hero=%d head=[%s] body=[%s] detail=[%s]\n",t,int(r.app.screen()),int(r.app.model().hero),r.app.model().headline.c_str(),r.app.model().body.substr(0,30).c_str(),r.app.model().detail.substr(0,30).c_str());};
+  st("boot");
+  r.server(R"({"type":"turn.start","turn":"t"})"); st("turn.start");
+  r.server(R"({"type":"transcript","text":"what did the bank say"})"); st("transcript");
+  r.server(R"({"type":"reply","turn":"t","text":"The loan was approved."})"); st("reply");
+  r.server(R"({"type":"turn.end","turn":"t","outcome":"success"})"); st("turn.end");
+  r.advance(200); st("adv200");
+  r.server(R"({"type":"interpret","on":true,"label":"ES > EN"})"); st("interpret");
+  r.advance(20); st("adv20");
+}
+
+TEST("mascot: every size a panel can need is in the table, and pick takes the largest that fits") {
+  // 64, 96, 144 and 192 px sets, three frames each: a panel gets its own size, never a stretch.
+  for (int size : {64, 96, 144, 192})
+    for (auto frame : {hg::mascot::Frame::Idle, hg::mascot::Frame::Blink, hg::mascot::Frame::Talk}) {
+      const hg::mascot::Bitmap* b = hg::mascot::pick(size, frame);
+      CHECK(b != nullptr);
+      if (b) CHECK_EQ(b->size, size);
+    }
+  CHECK_EQ(hg::mascot::pick(150, hg::mascot::Frame::Idle)->size, 144);
+  CHECK_EQ(hg::mascot::pick(100, hg::mascot::Frame::Blink)->size, 96);
+  CHECK_EQ(hg::mascot::pick(70, hg::mascot::Frame::Talk)->size, 64);
+  // No room at all still answers the smallest, so a hero screen is never blank.
+  CHECK_EQ(hg::mascot::pick(0, hg::mascot::Frame::Idle)->size, 64);
+}
+
+TEST("mascot: the panel's room picks the size it draws") {
+  struct Panel { int w, h; int face; } panels[] = {
+      {320, 240, 144},  // the cube: the biggest set its band leaves
+      {240, 240, 192},  // square panels fit the largest
+      {240, 135, 64},   // the narrow LCD band only has room for the smallest
+      {128, 128, 64},   // and so has the small square
+  };
+  for (const Panel& p : panels) {
+    FakeHal f;
+    f.make_panel(p.w, p.h);
+    hg::Ui u(f);
+    CHECK_EQ(u.face_px(), p.face);
+  }
+}
+

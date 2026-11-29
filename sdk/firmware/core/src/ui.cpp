@@ -831,9 +831,13 @@ void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
     if (m.battery_low) col = kRed;
     if (m.battery_charging) col = kGreen;
     const int t = std::max(1, s);                  // outline thickness
-    c.fill_rect(x, y, bw, bh, kDim);               // outline
+    // While charging the cell's own frame goes green, so an almost empty cell
+    // still reads as charging: with every segment dark there would otherwise be
+    // no green at all, and only the white bolt would say anything.
+    const uint16_t ring = m.battery_charging ? kGreen : kDim;
+    c.fill_rect(x, y, bw, bh, ring);               // outline
     c.fill_rect(x + t, y + t, bw - 2 * t, bh - 2 * t, panel_.round ? bg_ : kBar);
-    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, kDim);  // terminal nub
+    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, ring);  // terminal nub
     const int seg_gap = std::max(1, s);
     const int seg_w = (bw - 2 * t - 2 * seg_gap - 3 * seg_gap) / 4;
     for (int i = 0; i < 4; ++i) {
@@ -1141,15 +1145,23 @@ void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
       c.fill_rect(margin, y + row_h - 1, right - margin, 1, kFaint);
       continue;
     }
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone_color(row.tone));
+    // The cursor is a filled row, not a hairline: on a 240 px panel a 2 px
+    // underline under a row is invisible, and the owner could not tell which
+    // chat the buttons had walked to or that they walked at all.
+    if (cursor) c.fill_rect(0, y, w, row_h - 1, kAccent);
+    const uint16_t ink = cursor ? kBg : kText;
+    const uint16_t tone = cursor ? kBg : tone_color(row.tone);
+    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone);
     const int lx = margin + 2 * r + 3 * s;
     const int cols = cols_for(right - lx, s);
     // The value keeps up to half the row; the label gets the rest, less a space.
     const std::string value = fit(row.value, std::min<int>(static_cast<int>(font::length(row.value)), cols / 2));
     const int value_cols = static_cast<int>(font::length(value));
-    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, kText);
-    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone_color(row.tone));
-    if (cursor) c.fill_rect(margin, y + row_h - 2, right - margin, 2, kDim);  // TALK switches here
+    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, ink);
+    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone);
+    if (cursor) {  // the arrow says "this one", the filled row says "you are here"
+      c.text(1, ty, ">", s, kBg);
+    }
   }
   if (scrolls) {
     const int track_y = y0 + margin, track_h = std::min(rows * row_h, y1 - track_y);
@@ -2082,7 +2094,7 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
     // 80% of the reserved square, bottom-aligned: his feet stay on the same
     // "floor" line (my + size + 6s) whatever the scale.
     const int drawn = size * 4 / 5;
-    potsy_glue::draw_hero(c, mx + size / 2, my + size - drawn + 6 * s, drawn, m.now_ms, m.speaking);
+    potsy_glue::draw_hero(c, mx + size / 2, my + size - drawn + 6 * s, drawn, m.now_ms, m.speaking, m.work);
   } else {
     draw_mascot_hero(c, m, g, size, mx, my);
   }

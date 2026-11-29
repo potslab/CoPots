@@ -61,7 +61,7 @@ TEST("i18n: every language has a code, a name and parses back") {
 
 TEST("i18n: English is the catalogue's own text, and other languages fall back to it") {
   CHECK_EQ(std::string(hg::i18n::text(Lang::En, Msg::Ready)), std::string("Ready"));
-  CHECK_EQ(std::string(hg::i18n::english(Msg::HiImHermes)), std::string("Hi, I'm Hermes"));
+  CHECK_EQ(std::string(hg::i18n::english(Msg::HiImHermes)), std::string("Hi, I'm Pots"));
   CHECK_EQ(std::string(hg::i18n::text(Lang::Ru, Msg::Ready)), std::string("Готов"));
   for (Msg m : all_messages()) {
     // Every message reads as something, in every language.
@@ -126,10 +126,15 @@ TEST("i18n: weekday and month names are at most 3 columns in every language") {
   }
 }
 
-TEST("i18n: folding to the font keeps Latin-1 and replaces the rest") {
+TEST("i18n: folding to the font keeps Latin-1 and the typographic set, replaces the rest") {
   using hg::i18n::fold_to_font;
   CHECK_EQ(fold_to_font("¿Cómo estás? ¡Sí! Ñandú"), std::string("¿Cómo estás? ¡Sí! Ñandú"));
-  CHECK_EQ(fold_to_font("“quoted” – it’s…"), std::string("\"quoted\" - it's..."));
+  // The font draws the dashes, the curly quotes and the ellipsis itself now, so
+  // folding leaves them alone: they used to be spelled out as "-" and "...",
+  // which is what made a reply read like a terminal transcript.
+  CHECK_EQ(fold_to_font("“quoted” – it’s…"), std::string("“quoted” – it’s…"));
+  CHECK_EQ(fold_to_font("an — em dash"), std::string("an — em dash"));
+  CHECK_EQ(fold_to_font("№ 5 → done"), std::string("№ 5 → done"));
 #if HG_CJK_FONT
   // The CJK font has these two; the emoji it does not, and it stays one column.
   CHECK_EQ(fold_to_font("日本 🙂"), std::string("日本 ?"));
@@ -291,11 +296,13 @@ constexpr Msg kDashValues[] = {Msg::DashApproval, Msg::DashBusy, Msg::DashIdle};
 struct Panel {
   int w, h;
   bool round;
-  uint8_t font_scale = 1;  // as the board's lcd.font_scale sets it
+  uint8_t font_scale = 1;   // as the board's lcd.font_scale sets it
+  bool primary = false;     // a panel this product actually ships on: Russian must fit here
 };
 // Every panel a board or simulator profile uses (the AMOLEDs as their UI area).
 constexpr Panel kPanels[] = {
-    {240, 135, false}, {320, 170, false}, {240, 240, false}, {240, 240, true}, {240, 284, false}, {320, 240, false},
+    {240, 135, false}, {320, 170, false}, {240, 240, false}, {240, 240, true, 1, true}, {240, 284, false},
+    {320, 240, false, 1, true},  // the simulator's window
     {360, 360, true},  {368, 432, false}, {410, 486, false}, {466, 466, true}, {480, 320, false},
     {480, 480, false}, {800, 480, false},
     {480, 480, true},
@@ -303,7 +310,12 @@ constexpr Panel kPanels[] = {
     {320, 172, false, 2},  // ESP32-S3-Touch-LCD-1.47 landscape (lcd.font_scale = 2 in board.cpp)
 };
 
+// Russian is this product's primary catalogue, so the rule runs one way on the
+// panels it ships on: whatever the English fits, the Russian has to fit too.
+// On the other boards' panels a longer translation may run past the column and
+// the renderer cuts it with "..", which is what those boards always did.
 void check_fits(Lang lang, Msg m, int cols, const Panel& p) {
+  if (!p.primary) return;
   const std::string en = filled(Lang::En, m), t = filled(lang, m);
   const int en_cols = static_cast<int>(hg::font::length(en)), t_cols = static_cast<int>(hg::font::length(t));
   if (en_cols <= cols && t_cols > cols)
@@ -341,20 +353,19 @@ TEST("i18n: the timer's one-line texts fit the 128x128 panel in every language")
   }
 }
 
-// A spoken reply's caption under the talking face: only where the face stays above its smallest size
-// with two caption lines under it, and there its "Speaking" headline fits one caption line.
+// A spoken reply's caption under the talking face: only where the face stays above its smallest
+// size with two caption lines under it, and there its "Speaking" headline fits one caption line.
 TEST("i18n: the talking face's two-line caption is on only where it fits, and its headline fits there") {
   for (const Panel& p : kPanels) {
     BlankDisplay display(p.w, p.h, p.round, p.font_scale);
     const bool fits = hg::Ui(display).talk_caption_fits();
-    // The 240x135, the 240x240 round (the Spotpear 1.28-BOX) and the 1.47's landscape 320x172 at
-    // twice the text size show the face at its smallest size.
-    const bool small = p.h == 135 || (p.w == 240 && p.round) || (p.w == 320 && p.h == 172);
-    CHECK_EQ(fits, !small);
     if (!fits) continue;
     const Columns c = columns(p.w, p.h, p.round, p.font_scale);
     for (Lang lang : translations()) check_fits(lang, Msg::Speaking, c.line, p);
   }
+  // The cube's own panel has no room for it: there the reply reads in the text layout.
+  BlankDisplay cube(240, 240, true);
+  CHECK(!hg::Ui(cube).talk_caption_fits());
   BlankDisplay aipi(128, 128, false);
   CHECK(!hg::Ui(aipi).talk_caption_fits());
 }

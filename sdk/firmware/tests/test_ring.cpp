@@ -557,7 +557,7 @@ TEST("ring: leaving the clock clears the dot's reach past the band, to Ready and
 
     hg::UiModel ready;
     ready.screen = Screen::Ready;
-    ready.headline = "Hi, I'm Hermes";
+    ready.headline = "Hi, I'm Pots";
     ready.detail = "Ask me anything";
     p.ui.render(ready);
     const int ox = p.square_origin(), side = p.ui.area().width;
@@ -609,7 +609,7 @@ TEST("ring: without a ring no band pixel outside the UI square holds a ring colo
   {
     Panel p(466, 466);  // Ready, no timer: no ring from the start
     hg::UiModel m = ring_model(Screen::Ready, 3);
-    m.headline = "Hi, I'm Hermes";
+    m.headline = "Hi, I'm Pots";
     m.detail = "Ask me anything";
     p.ui.render(m);
     const int ox = p.square_origin(), side = p.ui.area().width;
@@ -631,7 +631,7 @@ TEST("ring: without a ring no band pixel outside the UI square holds a ring colo
 
     m.screen = Screen::Ready;
     m.frame = 7;
-    m.headline = "Hi, I'm Hermes";
+    m.headline = "Hi, I'm Pots";
     m.detail = "Ask me anything";
     p.ui.render(m);
     for (int y = 0; y < p.h; ++y)
@@ -645,7 +645,7 @@ TEST("ring: the alarm and the battery faces own the glass with no ring, even wit
     Panel p(466, 466);
     hg::UiModel m = ring_model(Screen::Ready, 3);  // a timer's arc first
     m.timer_permille = 500;
-    m.headline = "Hi, I'm Hermes";
+    m.headline = "Hi, I'm Pots";
     m.detail = "Timer 0:30";
     p.ui.render(m);
     CHECK_EQ(p.at(456, 233), kAccent);  // the arc is there
@@ -805,7 +805,7 @@ TEST("ring: on every round size, every state's lit pixels outside the UI square 
       state(m);
       m = ring_model(Screen::Ready, 3);  // no ring of its own: the timer's arc
       m.timer_permille = 700;
-      m.headline = "Hi, I'm Hermes";
+      m.headline = "Hi, I'm Pots";
       m.detail = "Timer 1:14";
       state(m);
       m = ring_model(Screen::Thinking, 4);
@@ -820,7 +820,7 @@ TEST("ring: on every round size, every state's lit pixels outside the UI square 
       m.detail = "Starting firmware 1.2.3";
       state(m);
       m = ring_model(Screen::Connecting, 3);
-      m.headline = "Connecting to Hermes";
+      m.headline = "Connecting to Pots";
       m.detail = "ws://hermes.local:8765/gadget";
       state(m);
       m = ring_model(Screen::Clock, 0);
@@ -850,7 +850,7 @@ TEST("ring: the battery strip sits below the band's inner edge, in the same rows
   Panel p(466, 466);
   hg::UiModel m = ring_model(Screen::Ready, 3);  // no ring
   m.battery = 65;
-  m.headline = "Hi, I'm Hermes";
+  m.headline = "Hi, I'm Pots";
   m.detail = "Ask me anything";
   p.ui.render(m);
   // No ring shows, so nothing above the UI square may draw into the band: the strip

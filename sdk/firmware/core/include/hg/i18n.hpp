@@ -7,7 +7,7 @@
 // its own order. Translations are written in UTF-8 with their accents; until
 // text() keeps what the font draws (ASCII and Latin-1) and folds the rest (fold_to_font).
 //
-// Replies, cards and questions come from Hermes in the user's language and are
+// Replies, cards and questions come from Pots in the user's language and are
 // not translated here.
 #pragma once
 
@@ -127,7 +127,7 @@ namespace hg::i18n {
   X(SdLogOn,                "On\nThe log is copied to hermes.log on the microSD card.") \
   X(SdLogOff,               "Off\nNothing is written to the microSD card.") \
   X(FaceDownSleep,          "Face-down sleep") \
-  X(FaceDownSleepOn,        "On\nFace down, the screen sleeps and Hermes stays quiet.") \
+  X(FaceDownSleepOn,        "On\nFace down, the screen sleeps and Pots stays quiet.") \
   X(FaceDownSleepOff,       "Off\nSelect to sleep when the gadget lies face down.") \
   X(ClockFace,              "Clock face") \
   X(ClockAfterSeconds,      "{0} seconds\nA dim clock appears after this much rest.") \
@@ -148,8 +148,8 @@ namespace hg::i18n {
   X(SelectToPairAnother,    "Select to pair another.") \
   X(Language,               "Language") \
   X(LanguageBody,           "{0}\nSelect for the next language.") \
-  X(LanguageAuto,           "Automatic, as Hermes: {0}") \
-  X(BackToHermes,           "Back to Hermes") \
+  X(LanguageAuto,           "Automatic, as Pots: {0}") \
+  X(BackToHermes,           "Back to Pots") \
   X(SelectToClose,          "Select to close settings.") \
   X(CheckStopped,           "Check stopped") \
   X(MicUnavailable,         "Microphone unavailable") \
@@ -169,7 +169,7 @@ namespace hg::i18n {
   X(ButtonToClose,          "{0} to close") \
   X(PairAPhone,             "Pair a phone") \
   X(BluetoothName,          "Bluetooth: {0}") \
-  X(PhonePairIntro,         "On your phone, open the Hermes app and choose {0}. This device then shows a code to type on the phone.") \
+  X(PhonePairIntro,         "On your phone, open the Pots app and choose {0}. This device then shows a code to type on the phone.") \
   X(PhoneCode,              "Code {0}") \
   X(TypeCodeOnPhone,        "Type this code on your phone") \
   X(OnlyPhoneInFront,       "Only a phone in front of you should ask for it.") \
@@ -190,7 +190,7 @@ namespace hg::i18n {
   X(KeepPowerOn,            "keep the power on") \
   X(UpdateFailed,           "Update failed: {0}") \
   X(SetupNeeded,            "Setup needed") \
-  X(NoServerConfigured,     "No Hermes server configured") \
+  X(NoServerConfigured,     "No Pots server configured") \
   X(SerialSetServer,        "Serial console: set server ws://<host>:8765/gadget") \
   X(ServerUrl,              "Server: {0}") \
   X(SeeDocs,                "see docs/getting-started.md") \
@@ -198,19 +198,19 @@ namespace hg::i18n {
   X(WaitingForWifi,         "Waiting for Wi-Fi") \
   X(ConfigureWifiSerial,    "configure Wi-Fi via serial") \
   X(Authenticating,         "Authenticating") \
-  X(ConnectingToHermes,     "Connecting to Hermes") \
+  X(ConnectingToHermes,     "Connecting to Pots") \
   X(ConnectError,           "Error: {0}") \
   X(RetryIn,                "retry in {0}s") \
   X(Attempt,                "attempt {0}") \
   /* Pairing with Hermes */ \
   X(PairingCode,            "Pairing code {0}") \
-  X(RunOnHost,              "On the Hermes host, run: {0}") \
+  X(RunOnHost,              "On the Pots host, run: {0}") \
   X(PairThisDevice,         "Pair this device") \
-  X(AskingForCode,          "Asking Hermes for a pairing code...") \
+  X(AskingForCode,          "Asking Pots for a pairing code...") \
   X(WaitingForApproval,     "waiting for approval") \
   X(RefusedByRoute,         "Refused by a route") \
-  X(RemoveRouteOnHost,      "Remove its route on the Hermes host.") \
-  X(PairedWithHermes,       "Paired with Hermes") \
+  X(RemoveRouteOnHost,      "Remove its route on the Pots host.") \
+  X(PairedWithHermes,       "Paired with Pots") \
   X(ApprovePairingFirst,    "Approve pairing first") \
   /* Talking */ \
   X(Listening,              "Listening") \
@@ -226,7 +226,7 @@ namespace hg::i18n {
   X(CouldntSendRecording,   "Couldn't send the recording") \
   X(OfflineStillRecording,  "Offline, still recording") \
   X(ReconnectingToSend,     "Reconnecting to send...") \
-  X(NotConnected,           "Not connected to Hermes") \
+  X(NotConnected,           "Not connected to Pots") \
   X(NewSessionIn,           "New session in {0}s") \
   X(NewSession,             "New session") \
   X(StartingNewSession,     "Starting a new session") \
@@ -238,15 +238,15 @@ namespace hg::i18n {
   X(Speaking,               "Speaking") \
   X(HoldToReply,            "Hold to reply") \
   X(ButtonToReply,          "{0} to reply") \
-  X(NoReplyFromHermes,      "No reply from Hermes") \
-  X(RequestFailed,          "Hermes could not complete that request") \
+  X(NoReplyFromHermes,      "No reply from Pots") \
+  X(RequestFailed,          "Pots could not complete that request") \
   /* Questions, cards and images */ \
-  X(HermesAsks,             "Hermes asks") \
+  X(HermesAsks,             "Pots asks") \
   X(TapYes,                 "Tap: Yes") \
   X(ButtonYes,              "{0}: Yes") \
   X(SwipeNo,                "Swipe: No") \
   X(ButtonNo,               "{0}: No") \
-  X(HermesWaiting,          "Hermes is waiting for you") \
+  X(HermesWaiting,          "Pots is waiting for you") \
   X(AnsweredYes,            "Answered: yes") \
   X(AnsweredNo,             "Answered: no") \
   X(AnsweredChoice,         "Answered: {0}") \
@@ -257,7 +257,7 @@ namespace hg::i18n {
   X(Image,                  "Image") \
   /* Ready screen */ \
   X(Ready,                  "Ready") \
-  X(HiImHermes,             "Hi, I'm Hermes") \
+  X(HiImHermes,             "Hi, I'm Pots") \
   X(AskMeAnything,          "Ask me anything") \
   X(UpShowsLastReply,       "UP shows my last reply") \
   X(TapScreenToTalk,        "Tap the screen to talk") \
@@ -295,7 +295,7 @@ namespace hg::i18n {
   X(MonthNov,               "NOV") \
   X(MonthDec,               "DEC") \
   /* Hermes profiles */ \
-  X(ProfileSetting,         "Hermes profile") \
+  X(ProfileSetting,         "Pots profile") \
   X(ProfileSettingNext,     "{0}\nSelect to switch to the next profile.") \
   X(ProfileSettingChoose,   "{0}\nSelect to choose a profile.") \
   X(ProfileGridSetting,     "Profiles per page") \
@@ -313,8 +313,18 @@ namespace hg::i18n {
   X(ProfileRefusedUnknown,  "Profile unavailable") \
   X(ProfileRefused,         "Switch not allowed") \
   /* Dashboard */ \
-  X(HermesSessions,         "Hermes sessions") \
+  X(HermesSessions,         "Pots sessions") \
   X(NoSessions,             "No sessions") \
+  X(CopotsSessions,         "Pots sessions") \
+  X(CopotsListHint,         "{0} picks a chat, {1} opens it") \
+  X(CopotsSwitchSent,       "Switching…") \
+  X(CopotsSwitched,         "Switched") \
+  X(CopotsNoConfirm,        "No confirmation") \
+  X(CopotsNewChatSent,      "New chat requested") \
+  X(CopotsYou,              "You") \
+  X(CopotsBot,              "Bot") \
+  X(CopotsNewMessage,       "New message") \
+  X(CopotsNewMessageFrom,   "New message · {0}") \
   X(DashStatus,             "Status") \
   X(NWaiting,               "{0} waiting") \
   X(NBusy,                  "{0} busy") \
@@ -329,7 +339,7 @@ namespace hg::i18n {
   X(LinkConnecting,         "LINK") \
   X(LinkOnline,             "ONLINE") \
   X(SettingsTarget,         "SETTINGS") \
-  X(BackToHermesTarget,     "BACK TO HERMES") \
+  X(BackToHermesTarget,     "BACK TO POTS") \
   /* Control names a board describes in words (DeviceProfile talk_label, cancel_label) */ \
   X(LabelSwipeDown,         "Swipe down") \
   X(LabelHoldScreen,        "Hold screen") \

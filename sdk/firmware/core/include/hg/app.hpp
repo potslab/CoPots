@@ -70,6 +70,10 @@ struct DeviceProfile {
   // and talk from a dark screen (`wake_talk`). Boards without one hide all three.
   bool talk_key = true;
   bool ble_only = false;  // the paired phone brings up the transport; no IP network or URL
+  // The transport is the stock Pots PTT bridge: the cube's session controls
+  // (the sessions list, the pick, the reset) speak the Pots TEXT wire
+  // (docs/copots/dialog-controls.md), not the Hermes one.
+  bool copots = false;
   // Board-specific settings the console accepts besides the core ones. Changes
   // reach the port through App::on_setting_changed.
   std::vector<std::string> extra_settings;
@@ -408,6 +412,23 @@ class App {
   void h_turn_end(const json::Value& m);
   void h_status(const json::Value& m);
   void h_transcript(const json::Value& m);
+  // The Pots session controls (docs/copots/dialog-controls.md), copots builds only:
+  // the list of the phone's recent chats and its history reply.
+  void h_sessions(const json::Value& m);
+  void h_history(const json::Value& m);
+  // What the agent is doing right now, for the character's work pool: the tool
+  // it is running ({"type":"tool","name":"web_search"}), or a status/filler
+  // line naming it. Both map to one of the Potsy work kinds below; the pool
+  // plays while the turn is thinking and the idle roll stands down.
+  void h_tool(const json::Value& m);
+  void h_filler(const json::Value& m);
+  // Maps a tool name or a status phrase to a work kind (0 = none).
+  int8_t work_kind_for(std::string_view name) const;
+  // An unsolicited message from the phone: a heartbeat run ("Пульс") or a
+  // scheduled task's result landed in a chat while the cube was idle. The cube
+  // wakes, shows the text and remembers the chat, so the next utterance goes
+  // there even if the owner was looking at another one.
+  void h_notify(const json::Value& m);
   void h_reply_delta(const json::Value& m);
   void h_reply(const json::Value& m);
   void h_audio_start(const json::Value& m);
@@ -526,7 +547,17 @@ class App {
   void cancel_turn();
   bool known_setting(std::string_view key) const;
   std::string wifi_command(std::string_view args);
+  // A held key on the Ready screen brings the last reply back, from its first page.
+  bool show_last_reply();
   void start_new_session();
+  // The copots variants (docs/copots/dialog-controls.md): a long VOL+ asks the
+  // phone for a fresh chat — one TEXT, no recording, no turn; the list opens on
+  // the short press and a pick waits for the phone's history reply.
+  void copots_session_new();
+  void request_sessions();
+  void open_sessions_list();
+  void fill_sessions_rows();
+  void session_select(int row);
   // The double press of TALK: back to Ready with the default profile.
   void go_home();
   void scroll_body(int delta);
@@ -932,6 +963,30 @@ class App {
   std::string dash_headline_;
   int dash_scroll_ = 0;
   int16_t dash_cursor_ = -1;  // the dashboard row the buttons point at; -1 = none (they scroll)
+  // The phone's session list (copots): the latest {"type":"sessions"} reply. Tokens are
+  // short and valid only within one snapshot, so a pick sends the token of THIS snapshot
+  // and a dropped link drops it. The cube stores no chat id: the phone holds the chat.
+  struct SessionItem { std::string token, title; int64_t n = 0; bool active = false; };
+  std::vector<SessionItem> pot_sessions_;
+  bool sessions_live_ = false;    // the snapshot belongs to the open link
+  bool session_pending_ = false;  // a pick is on the wire, not confirmed by history yet
+  uint32_t session_sent_at_ = 0;
+  // The chat an unsolicited message came from (a heartbeat run, a scheduled
+  // task's result): the next utterance is an answer to THAT chat, so the phone
+  // is switched to it before the recording starts. Empty when the message on
+  // screen is the open chat's own or nothing has arrived.
+  std::string notify_chat_;
+  std::string notify_title_;
+  // The text on screen right now came from such a message: the turn that
+  // follows speaks the same words, so its turn.start must not blank it.
+  bool notify_shown_ = false;
+  // True when the snapshot's chat with this token is the one the phone has open.
+  bool session_is_active(const std::string& token) const;
+  // The work the character mimes while a request runs (see h_tool): 0 = none.
+  // `work_until_` bounds it, so a phone that goes quiet mid-turn does not leave
+  // him miming a search forever.
+  int8_t work_kind_ = 0;
+  uint32_t work_until_ = 0;
   // The dashboard rows as drawn: what the host sent, plus a row for every offered bot that has
   // none — so the buttons can always reach every bot, even a host that tags no rows (an older
   // plugin). `dash_cursor_` indexes THIS list.

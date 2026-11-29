@@ -1,4 +1,4 @@
-// HerPots firmware entry point: wires the ESP32 drivers to the portable
+// CoPots firmware entry point: wires the ESP32 drivers to the portable
 // core (hg::App) and runs the app loop on the main task.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 #include "port_cardputer.hpp"
@@ -383,6 +383,19 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::WsClosed: app.on_transport_closed(text ? text : "closed"); break;
     case EventType::Mic:
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
+      // The PTT uplink runs libopus on THIS task, and libopus takes its scratch
+      // from the stack (alloca): a 60 ms frame at 16 kHz needs several KB more
+      // than a 20 ms one, which is why the 20 KB main stack overflowed on the
+      // first utterance. Watch the watermark so the next codec/config change
+      // shows up as a log line instead of a reboot.
+      {
+        static uint32_t low_seen = UINT32_MAX;
+        const uint32_t left = uxTaskGetStackHighWaterMark(nullptr);
+        if (left < low_seen) {
+          low_seen = left;
+          if (left < 6144) ESP_LOGW(TAG, "main stack low: %u bytes left", static_cast<unsigned>(left));
+        }
+      }
       break;
     case EventType::Console:
       ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
@@ -474,7 +487,7 @@ extern "C" void app_main(void) {
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
 #endif
   const char* version = esp_app_get_description()->version;
-  ESP_LOGI(TAG, "HerPots %s on %s", version, board.name);
+  ESP_LOGI(TAG, "CoPots %s on %s", version, board.name);
 #if CONFIG_SPIRAM
 #if CONFIG_SPIRAM_MODE_OCT
   constexpr const char* kPsramMode = "octal";
@@ -680,6 +693,11 @@ extern "C" void app_main(void) {
   hg::DeviceProfile profile;
   profile.board = board.name;
   profile.firmware = version;
+#if HG_COPOTS_TARGET
+  // The PTT bridge is the transport: the session controls speak the stock
+  // Pots TEXT wire (docs/copots/dialog-controls.md), not the Hermes one.
+  profile.copots = true;
+#endif
 #if CONFIG_HG_FRAME_STATS
   profile.frame_stats = true;
 #endif

@@ -1,6 +1,9 @@
 # PlatformIO build output
 .pio/
 .pioenvs/
+# host test build (CMake writes here; the tree used to be committed and made every
+# build show up as a diff)
+sdk/firmware/build/
 *.pyc
 __pycache__/
 .offline/

@@ -65,7 +65,7 @@ void begin() {
   for (const char* name : kCommands) {
     esp_console_cmd_t cmd = {};
     cmd.command = name;
-    cmd.help = "HerPots command (see: help)";
+    cmd.help = "CoPots command (see: help)";
     cmd.func = &run;
     esp_console_cmd_register(&cmd);
   }

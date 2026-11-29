@@ -16,11 +16,14 @@
 #include "host/ble_hs.h"
 #include "host/ble_hs_adv.h"
 #include "host/ble_hs_mbuf.h"
+#include "host/ble_store.h"
 #include "host/ble_uuid.h"
 #include "hg/x25519.hpp"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "opus.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 #include "store/config/ble_store_config.h"
 
 // The host-side bond store hook, defined in NimBLE's store config (port_ble.cpp
@@ -59,6 +62,9 @@ constexpr uint32_t kPairWindowMs = 120000;  // the reference pairing timeout
 // The cube has one radio: the NimBLE callbacks talk to this one link.
 CoPhoneLink* s_link = nullptr;
 std::atomic<bool> s_host_up{false};
+// The SC gate state lives in the host task only: every input (CONNECT,
+// PASSKEY_ACTION) and its consumer (ENC_CHANGE) run in gap_event_cb.
+hg::copots::ScGate s_sc_gate;
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -125,6 +131,7 @@ int gap_event_cb(ble_gap_event* ev, void*) {
   CopotsLinkEvent e;
   switch (ev->type) {
     case BLE_GAP_EVENT_CONNECT:
+      if (ev->connect.status == 0) s_sc_gate.begin_leg();  // a fresh leg: pairing evidence resets
       e.conn = ev->connect.conn_handle;
       if (ev->connect.status == 0) {
         e.kind = CopotsLinkEvent::kConnected;
@@ -159,22 +166,32 @@ int gap_event_cb(ble_gap_event* ev, void*) {
       return post_link(e);
     case BLE_GAP_EVENT_ENC_CHANGE: {
       // capabilities.md решение 1: the gate's `encrypted` is authenticated
-      // encryption only. The SMP config below (sm_sc=1, sm_mitm=1) never
-      // offers Just Works; a pairing that still ends unauthenticated (or
-      // fails) is reported as kEncFailed — the app thread drops the link and
-      // the voice stays closed. NimBLE exposes no per-connection SC flag (the
-      // legacy-authenticated residual is contract-proposal §9.7).
+      // encryption only — and the SC gate (hg::copots::ScGate) holds the SC
+      // side. The stack checks sc_only only in the slave PAIR_REQ branch
+      // (ble_sm.c:2042/2048); the master branch (pair_rsp_rx:2117) checks just
+      // the key size, and ENC_RESTORE (1326) restores a legacy bond without
+      // any SC check. The gate decides from the pairing evidence this leg
+      // produced (PASSKEY_ACTION) and the bond record's SC flag
+      // (ble_store_value_sec.sc, ble_sm.c:688–690); a failed check reports
+      // kEncFailed — the app thread drops the link, the voice stays closed.
       ble_gap_conn_desc d;
       if (ble_gap_conn_find(ev->enc_change.conn_handle, &d) != 0) return 0;
+      ble_store_key_sec key{};
+      key.peer_addr = d.peer_id_addr;
+      ble_store_value_sec sec{};
+      const bool sc_ok =
+          s_sc_gate.allows(ble_store_read_peer_sec(&key, &sec) == 0 && sec.sc);
       e.conn = ev->enc_change.conn_handle;
-      if (ev->enc_change.status == 0 && d.sec_state.encrypted && d.sec_state.authenticated) {
+      if (ev->enc_change.status == 0 && sc_ok && d.sec_state.encrypted && d.sec_state.authenticated) {
         e.kind = CopotsLinkEvent::kEncrypted;
       } else {
         e.kind = CopotsLinkEvent::kEncFailed;
         e.a = static_cast<uint16_t>(ev->enc_change.status);
-        ESP_LOGW(TAG, "encryption %s (status %d, authenticated %d, encrypted %d): voice stays closed",
-                 ev->enc_change.status == 0 ? "unauthenticated" : "failed", ev->enc_change.status,
-                 d.sec_state.authenticated, d.sec_state.encrypted);
+        ESP_LOGW(TAG, "encryption %s (status %d, authenticated %d, encrypted %d, sc %d): voice stays closed",
+                 ev->enc_change.status == 0 ? (sc_ok ? "unauthenticated" : "not secure connections")
+                                            : "failed",
+                 ev->enc_change.status, d.sec_state.authenticated, d.sec_state.encrypted,
+                 static_cast<int>(sc_ok));
       }
       return post_link(e);
     }
@@ -182,11 +199,21 @@ int gap_event_cb(ble_gap_event* ev, void*) {
       // Numeric comparison of the LE Secure Connections pairing (DISPLAY_YESNO
       // ↔ the phone's DisplayYesNo). The cube accepts the stack event here;
       // the user confirms the app-level SAS shown on the pairing screen.
+      // Either way the action is pairing evidence for the SC gate (ENC_CHANGE):
+      // NUMCMP and SC OOB are SC-only methods; a legacy MITM pairing asks for
+      // the passkey instead.
+      if (ev->passkey.params.action == BLE_SM_IOACT_NUMCMP ||
+          ev->passkey.params.action == BLE_SM_IOACT_OOB_SC) {
+        s_sc_gate.see_numcmp();
+      } else {
+        s_sc_gate.see_legacy_io();
+      }
       if (ev->passkey.params.action != BLE_SM_IOACT_NUMCMP) {
         ESP_LOGW(TAG, "passkey action %u not supported: pairing stalls, link drops",
                  ev->passkey.params.action);
         return 0;
       }
+      ESP_LOGI(TAG, "numeric comparison: auto-accepted (the app-level SAS is the human check)");
 
       ble_sm_io io{};
       io.action = BLE_SM_IOACT_NUMCMP;
@@ -354,9 +381,16 @@ bool CoPhoneLink::start_pairing() {
   pairing_ = true;
   pairing_until_ms_ = now_ms() + kPairWindowMs;
   sas_shown_ = false;
+  auth_fails_ = 0;  // a fresh window starts the mismatch count over
   ESP_LOGI(TAG, "pairing window open (120 s)");
   return true;
 }
+
+// The App closed the session: the leg dies for real — ble_gap_terminate, not
+// just the gate (the D5 blocker: on_closed alone left the BLE session up; the
+// only on_closed handler was App state). drop_link reports the drop and
+// returns to Idle; the dial policy re-arms from there.
+void CoPhoneLink::teardown() { drop_link("app closed"); }
 
 // The pairing window closed without a bond (expiry, link drop, forget, copots
 // off): the App's pairing screen goes with it, its code cleared with the
@@ -406,23 +440,42 @@ void CoPhoneLink::start_nimble() {
   }
   ble_hs_cfg.sync_cb = host_sync_cb;
   ble_hs_cfg.reset_cb = host_reset_cb;
+  // A full bond store forgets the oldest phone instead of refusing the new
+  // pairing (same policy as the phone-link port).
+  ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
   // SMP (capabilities.md решение 1): bonded, MITM-protected, LE Secure
   // Connections preferred. The gate's `encrypted` additionally demands
   // sec_state.authenticated on ENC_CHANGE, so a Just Works downgrade can
   // never open the gate — the link drops instead.
-  // IO capability: the stock peer is an Android phone (DisplayYesNo). With
-  // DISPLAY_ONLY the MITM-required pairing would land on Just Works —
-  // unauthenticated, and the gate could never open. DISPLAY_YESNO keeps LE
-  // Secure Connections numeric comparison available (the PASSKEY_ACTION
-  // event below auto-accepts it); the on-screen human check stays the
+  // CONFIG_BT_NIMBLE_SM_LEGACY=n: legacy pairing is refused by the stack in
+  // both roles (ble_sm.c verify_auth_requirements, PAIR_REQ 2042 and
+  // PAIR_RSP 2123) — SC_ONLY=1 alone covers only the slave branch. What the
+  // config can't cover, the runtime SC gate finishes: bond-restore
+  // (ENC_RESTORE:1326 checks no SC) is decided by hg::copots::ScGate in
+  // ENC_CHANGE, from the pairing evidence and the bond record's SC flag.
+  // IO capability decides the SC association model (Core 5.4 Vol 3 H 2.3.5.1)
+  // and it must match what Android reports: the phone is KeyboardDisplay, so
+  // DISPLAY_YESNO made the stack pick Passkey Entry with the responder
+  // (phone) displaying and this initiator typing — a cube has no keyboard,
+  // pairing stalled and every connect re-prompted. KEYBOARD_DISPLAY ↔
+  // KeyboardDisplay lands on Numeric Comparison instead, which the
+  // PASSKEY_ACTION handler below accepts; the human check stays the
   // app-level SAS code (the reference mechanism, the cube prints it during
   // pairing) — the link is still authenticated SC, no downgrade.
-  ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_YESNO;
+  ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_DISPLAY;
   ble_hs_cfg.sm_bonding = 1;
   ble_hs_cfg.sm_mitm = 1;
   ble_hs_cfg.sm_sc = 1;
   ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
   ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  // GAP/GATT server, for one reason: the cube is the GAP central, so Android
+  // never sees it advertising and has no name to show — its pairing prompt
+  // reads Device Name (0x2A00) over the existing ATT bearer and, without a
+  // server here, times out and shows "(null)". Only the standard GAP service
+  // is exposed; the CoPhone characteristics stay client-side.
+  ble_svc_gap_device_name_set("CoPots");
+  ble_svc_gap_init();
+  ble_svc_gatt_init();
   nimble_port_freertos_init(host_task);
   nimble_inited_ = true;
   state_ = State::Off;  // tick() promotes to Idle once the host syncs
@@ -570,12 +623,18 @@ void CoPhoneLink::drop_link(const char* why) {
   h_up_ = h_down_ = h_text_ = h_ctrl_ = 0;
   handles_found_ = subscribed_ = subscribed_done_ = 0;
   encrypted_ = authed_ = sas_shown_ = false;
-  auth_tries_ = auth_fails_ = 0;
+  auth_tries_ = 0;  // per leg; auth_fails_ deliberately survives: two legs in a
+                    // row with a mismatched RESP mean a stale bond, not a glitch
   memset(eph_priv_, 0, sizeof(eph_priv_));
   text_fr_.reset();
   ctrl_fr_.reset();
   deadline_ms_ = 0;
-  if (pairing_) end_pairing("link dropped");  // the screen's stale code goes with the leg
+  // The pairing window deliberately SURVIVES a dropped leg: it is the user's
+  // time-bounded request to bind, and a phone that disconnects mid-handshake
+  // (or a leg the cube itself dropped for a stale bond) must not force the
+  // user to walk to the menu again. The next leg sends a fresh HELLO and a
+  // fresh code; only expiry, cancel, forget and `copots off` close the window.
+  // sas_shown_ is cleared above, so a code typed for the dead leg cannot bind.
   if (state_ != State::Off && state_ != State::Idle) {
     state_ = State::Idle;
     next_dial_ms_ = now_ms() + backoff_;
@@ -662,17 +721,33 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
         break;
       }
       if (++subscribed_ == subscribed_done_) {
+        if (encrypted_) {  // a persisted bond restored the link: nothing left to negotiate
+          begin_session();
+          break;
+        }
         deadline_ms_ = now + kSecureTimeoutMs;
         if (ble_gap_security_initiate(conn_) != 0) drop_link("security failed");
       }
       break;
     case CopotsLinkEvent::kEncrypted:
+      // A persisted bond restores encryption on connect, i.e. BEFORE the
+      // service discovery ran. The session may start only once both halves
+      // are in place: the link authenticated and the four handles subscribed
+      // (h_ctrl_ is 0 until then — a CHAL written to handle 0 fails).
       encrypted_ = true;
-      begin_session();
+      if (subscribed_done_ != 0 && subscribed_ == subscribed_done_) begin_session();
       break;
-    case CopotsLinkEvent::kEncFailed:
+    case CopotsLinkEvent::kEncFailed: {
+      // A stale peer bond (the phone forgot us, or its keys no longer match)
+      // must not loop forever: drop the SMP record so the next leg pairs from
+      // scratch. The app-level CHAL still proves which phone this is.
+      ble_gap_conn_desc d;
+      if (conn_ != 0xffff && ble_gap_conn_find(conn_, &d) == 0) {
+        ble_store_util_delete_peer(&d.peer_id_addr);
+      }
       drop_link("encryption failed");
       break;
+    }
     case CopotsLinkEvent::kWriteDone:
       // The completion of a with-response write, identified by its cb_arg
       // tag (see write_cb): a TEXT/CTRL chunk queued before the tail can
@@ -696,11 +771,15 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
 }
 
 void CoPhoneLink::begin_session() {
-  if (bonded_) {
-    send_chal();
-    deadline_ms_ = now_ms() + kAuthTimeoutMs;
-  } else if (pairing_) {
+  // An open pairing window means the user asked to bind (or re-bind) from the
+  // device menu: pairing wins over a stored bond. Sending CHAL to a phone that
+  // is sitting on its pairing screen only yields a mismatched RESP and a drop,
+  // and the code never appears — the bond is replaced once ACCEPT lands.
+  if (pairing_) {
     send_hello();
+    deadline_ms_ = now_ms() + kAuthTimeoutMs;
+  } else if (bonded_) {
+    send_chal();
     deadline_ms_ = now_ms() + kAuthTimeoutMs;
   } else {
     drop_link("no bond, no pairing");
@@ -781,8 +860,15 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
     if (!hg::copots::auth_check_resp(keys, chal_, p + 1)) {
       ++auth_fails_;
       if (bonded_ && auth_fails_ >= 2) {
-        ESP_LOGW(TAG, "auth mismatch twice: bond dropped, re-pair");
+        // The phone no longer holds our pairKey (it was re-bound elsewhere, or
+        // its settings were cleared). Keeping the dead bond loops forever, so
+        // drop it and open the pairing window: the next leg sends HELLO, the
+        // screen shows a code and the phone binds fresh.
+        ESP_LOGW(TAG, "auth mismatch twice: bond dropped, pairing window opened");
         clear_bond();
+        drop_link("auth mismatch, re-pair");  // closes the window on the way out
+        start_pairing();                      // ... so it is opened after the drop
+        return;
       }
       drop_link("auth mismatch");
       return;
@@ -905,7 +991,14 @@ bool CoPhoneLink::write_text(std::string_view payload) {
 }
 
 bool CoPhoneLink::write_audio(const uint8_t* packet, size_t len) {
-  if (!linked() || len > 200) return false;  // the AUDIO slot (contract proposal §5)
+  if (!linked()) return false;
+  // The AUDIO slot (contract proposal §5) and the ATT capacity in one check:
+  // a whole packet that would not fit a single write is rejected BEFORE the
+  // write (the stack sends an oversized write command without refusing it),
+  // so a truncated packet can never be queued, let alone acknowledged — and
+  // audio.end then cancels the utterance with ABORT instead of a STOP over a
+  // lost tail.
+  if (len > 200 || len > hg::copots::Framer::write_capacity(mtu_)) return false;
   // AUDIO_UP mid-utterance: write command first, one retry with response
   // (wire-contract §3). Only the utterance's tail is confirmed (below).
   int rc = ble_gattc_write_no_rsp_flat(conn_, h_up_, packet, static_cast<uint16_t>(len));
@@ -914,7 +1007,10 @@ bool CoPhoneLink::write_audio(const uint8_t* packet, size_t len) {
 }
 
 bool CoPhoneLink::write_audio_tail(const uint8_t* packet, size_t len) {
-  if (!linked() || len > 200) return false;
+  // The same whole-packet budget as write_audio, checked before the flag is
+  // armed: a rejected tail never sticks tail_write_ and never produces a
+  // STOP — the bridge cancels the utterance with ABORT.
+  if (!linked() || len > 200 || len > hg::copots::Framer::write_capacity(mtu_)) return false;
   // The utterance's tail goes WITH RESPONSE only: the phone must acknowledge
   // the last chunk before the bridge sends STOP. The procedure is tagged
   // (&kTailWriteTag, routed by write_cb): only its own completion arrives as

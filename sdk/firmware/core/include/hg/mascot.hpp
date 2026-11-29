@@ -36,6 +36,10 @@ struct Bitmap {
 
 // The largest bitmap of `frame` no bigger than `max_size` (the smallest one
 // if none fits).
+// Bytes of a face payload: the sprite bits for every size the firmware carries,
+// before the ten anchor shorts. The wire size the app has to build.
+size_t face_bytes();
+
 const Bitmap* pick(int max_size, Frame frame);
 
 // Feature positions in thousandths of the bitmap size, for UI effects.

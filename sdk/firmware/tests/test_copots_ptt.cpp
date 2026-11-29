@@ -30,6 +30,7 @@ struct MockLink final : hg::copots::Link {
   std::vector<Write> writes;
   bool refuse_audio = false;
   bool refuse_stop = false;  // the STOP write alone is refused (the tail went through)
+  int teardowns = 0;         // the App-close teardown orders the port received
 
   bool write_ctrl(uint8_t opcode, const uint8_t* payload, size_t len) override {
     Write w;
@@ -67,6 +68,7 @@ struct MockLink final : hg::copots::Link {
     return w.accepted;
   }
   void clear() { writes.clear(); }
+  void teardown() override { ++teardowns; }
 
   // The CTRL opcodes, in order.
   std::vector<uint8_t> ctrl_order() const {
@@ -158,15 +160,16 @@ struct Rig {
   std::vector<std::string> app_text;
   size_t app_audio_frames = 0;
 
-  static hg::DeviceProfile profile() {
+  static hg::DeviceProfile profile(bool copots_mode = false) {
     hg::DeviceProfile p;
     p.board = "copots-test";
     p.firmware = "1.2.3";
     p.default_server_url = "ble://phone";  // never dialed: the bridge ignores connect()
+    p.copots = copots_mode;
     return p;
   }
 
-  explicit Rig(bool network = true) {
+  explicit Rig(bool network = true, bool copots_mode = false) {
     hal.kv["language"] = "en";  // the tests read the wire, not the (Russian) screen text
     h.system = &hal;
     h.transport = &bridge;  // the App talks through the bridge
@@ -185,7 +188,7 @@ struct Rig {
       app->on_transport_binary(d, n);
     };
     bridge.on_closed = [this](std::string_view r) { app->on_transport_closed(r); };
-    auto p = profile();
+    auto p = profile(copots_mode);
     if (!network) {
       p.default_server_url.clear();
       p.ble_only = true;
@@ -194,6 +197,15 @@ struct Rig {
     app->begin();
     if (network) app->on_network(true, "wifi");
     advance(1000);
+  }
+
+  // What the bridge put on the air as TEXT, in order, payload-level (the way
+  // the phone's onTextUp would see it).
+  std::vector<std::string> texts() const {
+    std::vector<std::string> out;
+    for (const MockLink::Write& w : link.writes)
+      if (std::strcmp(w.what, "TEXT") == 0) out.emplace_back(w.bytes.begin(), w.bytes.end());
+    return out;
   }
 
   // The gate open the way a paired, secured session left it.
@@ -238,6 +250,47 @@ TEST("copots: a secure phone link brings the cube online without Wi-Fi or a serv
   r.secure();
   r.link_up();
   CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: the App's own close tears the BLE leg down; a reconnect comes back without Wi-Fi") {
+  Rig r(false);  // ble_only: no Wi-Fi anywhere in this story
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK_EQ(r.link.teardowns, 0);
+  // The App closes its transport (the way `reconnect` does): the port must
+  // terminate the GATT connection — a closed session leaves no live leg.
+  r.app->console("reconnect");
+  CHECK_EQ(r.link.teardowns, 1);
+  CHECK(r.app->screen() == hg::Screen::Offline);
+  // The port re-dials on its own policy and the session reopens: Ready again,
+  // still without Wi-Fi. The close was App-driven — no on_link_closed() call.
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: the runtime SC gate admits only SC pairings and SC bonds") {
+  hg::copots::ScGate g;
+  // A fresh SC pairing: the SC-only method (numeric comparison) was seen.
+  g.begin_leg();
+  g.see_numcmp();
+  CHECK(g.allows(false));  // the bond record is not written yet mid-pairing
+  CHECK(g.allows(true));
+  // A fresh legacy MITM pairing: passkey IO was seen — rejected even with a
+  // stale SC bond record for the same peer.
+  g.begin_leg();
+  g.see_legacy_io();
+  CHECK(!g.allows(true));
+  CHECK(!g.allows(false));
+  // Bond-restore: no IO at all — the record's SC flag decides.
+  g.begin_leg();
+  CHECK(!g.allows(false));  // a legacy bond (NVS survives a reflash) stays out
+  CHECK(g.allows(true));    // an SC bond restores
+  // A pairing that completed with no evidence at all (no IO, no record) stays
+  // out; an unauthenticated one is rejected by the authenticated gate anyway.
+  g.begin_leg();
+  CHECK(!g.allows(false));
 }
 
 TEST("copots: PTT shows its stopwatch only while held") {
@@ -616,31 +669,49 @@ TEST("copots: the bridge brings the App online without a Hermes handshake") {
   for (const MockLink::Write& w : r.link.writes) CHECK(std::strcmp(w.what, "TEXT") != 0);
 }
 
-TEST("copots: stock Pots tts.state opens the reply stream and sentence_start does not close it") {
+TEST("copots: stock Pots tts.state drives a whole App turn (turn.start, reply, audio, turn.end)") {
   // The phone's exact messages (CoPhoneDialog.kt sendTts*):
   // {"type":"tts","state":"start"} … {"type":"tts","state":"sentence_start",
   // "text":" …"} per sentence … {"type":"tts","state":"stop"}.
+  // The App leaves "Sending..." only on turn.start and draws the answer only
+  // from reply/reply.delta: both must be synthesized here, or the cube stays
+  // on the sending screen while the phone already shows the answer.
   Rig r;
   r.secure();
   r.link_up();
   r.app_text.clear();
   r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
-  CHECK_EQ(r.app_text.size(), size_t(1));
-  CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
-  CHECK(r.app_text.back().find("\"format\":\"opus\"") != std::string::npos);
+  CHECK_EQ(r.app_text.size(), size_t(2));
+  CHECK(r.app_text[0].find("\"turn.start\"") != std::string::npos);
+  CHECK(r.app_text[0].find("\"turn\":\"1\"") != std::string::npos);
+  CHECK(r.app_text[1].find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text[1].find("\"format\":\"opus\"") != std::string::npos);
   const uint8_t packet[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(1));  // the stream is open: the packet lands
-  const size_t before = r.app_text.size();
   r.bridge.on_link_text(R"({"type":"tts","state":"sentence_start","text":" Привет"})");
-  CHECK_EQ(r.app_text.size(), before);  // no App route: the stream stays open
+  CHECK_EQ(r.app_text.size(), size_t(3));
+  CHECK(r.app_text.back().find("\"reply.delta\"") != std::string::npos);
+  CHECK(r.app_text.back().find("Привет") != std::string::npos);
+  // A second sentence extends the same accumulated reply.
+  r.bridge.on_link_text(R"({"type":"tts","state":"sentence_start","text":", друг"})");
+  CHECK_EQ(r.app_text.size(), size_t(4));
+  CHECK(r.app_text.back().find("Привет, друг") != std::string::npos);
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(2));
   r.bridge.on_link_text(R"({"type":"tts","state":"stop"})");
-  CHECK_EQ(r.app_text.size(), before + 1);
-  CHECK(r.app_text.back().find("\"audio.end\"") != std::string::npos);
+  CHECK_EQ(r.app_text.size(), size_t(7));  // audio.end, reply (final), turn.end
+  CHECK(r.app_text[4].find("\"audio.end\"") != std::string::npos);
+  CHECK(r.app_text[5].find("\"reply\"") != std::string::npos);
+  CHECK(r.app_text[5].find("Привет, друг") != std::string::npos);
+  CHECK(r.app_text[6].find("\"turn.end\"") != std::string::npos);
+  CHECK(r.app_text[6].find("\"turn\":\"1\"") != std::string::npos);
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(2));  // the stream closed: no packet after stop
+  // The next turn is numbered on: the App matches turn.end against its own id.
+  r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
+  CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text[r.app_text.size() - 2].find("\"turn\":\"2\"") != std::string::npos);
 }
 
 TEST("copots: stock Pots stt chunks append into one transcript") {
@@ -835,6 +906,33 @@ TEST("copots: pairing derive, SAS and ACCEPT check match CoPhoneCrypto.kt") {
   std::memcpy(other_phone, accept, 16);
   other_phone[0] = 9;  // another phone's bind
   CHECK(!hg::copots::pair_check_accept(pair_key, node, phone_id, other_phone));
+}
+
+// ---------------------------------------------------------------------------
+
+TEST("copots: write_capacity is the whole-packet ATT budget checked before the write") {
+  // MTU 23 carries 20 bytes of payload per ATT write; the 527 ceiling of the
+  // chunk buffer and 0 when the MTU carries nothing.
+  CHECK_EQ(hg::copots::Framer::write_capacity(23), size_t(20));
+  CHECK_EQ(hg::copots::Framer::write_capacity(24), size_t(21));
+  CHECK_EQ(hg::copots::Framer::write_capacity(517), size_t(247));
+  CHECK_EQ(hg::copots::Framer::write_capacity(1000), size_t(247));
+  CHECK_EQ(hg::copots::Framer::write_capacity(3), size_t(0));
+  CHECK_EQ(hg::copots::Framer::write_capacity(0), size_t(0));
+
+  // The framer's one-chunk boundary agrees with the capacity: with the 2-byte
+  // [len LE16] header inside the same chunk, an 18-byte payload fills exactly
+  // one write at MTU 23, one byte over spills into a second.
+  const std::string packet(18, 'A');
+  size_t writes = 0;
+  hg::copots::Framer::send_chunks(reinterpret_cast<const uint8_t*>(packet.data()), packet.size(),
+                                  23, [&](const uint8_t*, size_t) { ++writes; return true; });
+  CHECK_EQ(writes, size_t(1));
+  writes = 0;
+  const std::string over(19, 'A');
+  hg::copots::Framer::send_chunks(reinterpret_cast<const uint8_t*>(over.data()), over.size(), 23,
+                                  [&](const uint8_t*, size_t) { ++writes; return true; });
+  CHECK_EQ(writes, size_t(2));
 }
 
 TEST("copots: framer slices [len LE16] payload into MTU-3 chunks in order") {
@@ -1110,6 +1208,352 @@ TEST("ambient: an insecure link cannot turn the session on") {
   r.bridge.on_link_text(R"({"type":"ambient","on":true})");
   CHECK_EQ(static_cast<int>(r.app->model().ambient), 0);
   CHECK(!r.hal.mic_on);
+}
+
+// --- the cube's session controls (docs/copots/dialog-controls.md) -------------
+//
+// The wire facts the tests rely on (CoPhoneDialog.kt onTextUp/sendSessions/
+// switchSession/sendHistory, verified at apps/pots HEAD): the ids of a sessions
+// reply are short indices of THAT snapshot; a "session" pick answers with a
+// "history" TEXT or nothing at all; "session_new" sends no reply of its own.
+
+TEST("copots: a short CANCEL on Ready asks Pots for the sessions list") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) CHECK(t[0].find(R"("type":"sessions")") != std::string::npos);
+  CHECK(r.app->screen() == hg::Screen::Dashboard);
+}
+
+TEST("copots: the sessions reply fills the list; the cursor sends the snapshot's token") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  // Exactly what CoPhoneDialog.kt sendSessions builds: ids are the short
+  // indices of this snapshot, active marks the current chat among them.
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"1","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  CHECK(r.app->screen() == hg::Screen::Dashboard);
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));
+  CHECK(r.app->model().dash[1].tone == hg::DashRow::Tone::Good);  // the active chat is marked
+  CHECK(r.app->model().dash[0].tone != hg::DashRow::Tone::Good);
+  // Walk the cursor (the first step enters at a row) and pick by TALK.
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) {
+    CHECK(t[0].find(R"("type":"session")") != std::string::npos);
+    CHECK(t[0].find(R"("id":"0")") != std::string::npos);  // the token of THIS snapshot
+  }
+  // Not confirmed yet: PTT stays down, no half-switched turn can start.
+  r.press(true);
+  CHECK(!r.hal.mic_on);
+  r.press(false);
+}
+
+TEST("copots: the history reply confirms the pick; PTT resumes and active refreshes") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  // An empty active: the current chat is not among the saved ones.
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);
+  r.advance(600);  // clear the double-press arming before the next TALK press
+  r.link.clear();
+  // The phone's answer is a history TEXT (CoPhoneDialog.kt switchSession ->
+  // loadConversation -> sendHistory): that is the confirmation, nothing else.
+  r.bridge.on_link_text(R"({"type":"history","items":[{"r":0,"t":"вопрос"},{"r":1,"t":"ответ"}]})");
+  // Confirmed: a whole PTT utterance goes out, and the list refreshes its
+  // active marking from Pots (never from the cube's own assumption).
+  r.press(true);
+  CHECK(r.hal.mic_on);
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);
+  bool refreshed = false;
+  for (const std::string& s : r.texts())
+    if (s.find(R"("type":"sessions")") != std::string::npos) refreshed = true;
+  CHECK(refreshed);
+  for (const std::string& s : r.texts())
+    CHECK(s.find(R"("session",)") == std::string::npos && s.find(R"("session"}")") == std::string::npos);
+}
+
+TEST("copots: a long VOL+ from Ready sends one session_new and records nothing") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2000);  // kNewSessionHoldMs
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) CHECK(t[0].find(R"("type":"session_new")") != std::string::npos);
+  // A reset is not a turn: the phone opens its capture window, the cube does
+  // not record and does not address the agent (dialog-controls.md).
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK(!r.hal.mic_on);
+  CHECK_EQ(r.link.audio_count(), size_t(0));
+  // The short press kept its stock behaviour: the list, not a reset.
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t2 = r.texts();
+  CHECK_EQ(t2.size(), size_t(1));
+  if (t2.size() == 1) CHECK(t2[0].find(R"("type":"sessions")") != std::string::npos);
+}
+
+TEST("copots: two PTT turns and a reconnect never send session_new") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  for (int turn = 0; turn < 2; ++turn) {
+    r.press(true);
+    for (int i = 0; i < 9; ++i) r.mic(1000);
+    r.press(false);
+    r.advance(300);
+  }
+  r.bridge.on_link_closed();  // a boot-like fresh leg afterwards
+  r.secure();
+  r.link_up();
+  for (const std::string& s : r.texts()) CHECK(s.find(R"("session_new")") == std::string::npos);
+}
+
+TEST("copots: a running turn is not interrupted by the list or a pick") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.press(true);
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);  // the utterance is out; the phone is answering
+  CHECK(r.app->screen() == hg::Screen::Thinking);
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.texts().empty());  // no sessions request mid-turn, the screen keeps the turn
+  CHECK(r.app->screen() == hg::Screen::Thinking);
+}
+
+TEST("copots: a disconnect drops the snapshot; nothing selects from a stale list") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"0","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.bridge.on_link_closed();
+  r.secure();
+  r.link_up();  // the cube is back; the phone's list is not
+  r.link.clear();  // the pre-loss traffic is off the record
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.app->model().dash.empty());  // the stale snapshot died with the link
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // no rows: a plain PTT, never a stale pick
+  CHECK(!r.hal.mic_on);
+  for (const std::string& s : r.texts())
+    CHECK(s.find(R"("session")") == std::string::npos);
+  // A fresh snapshot answers the reopen's request; picking waits for exactly
+  // that: until it arrives the old rows are for viewing only.
+  r.advance(600);  // clear the double-press arming
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // reopen: the request goes out again
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Один","n":1},{"id":"1","title":"Два","n":2},{"id":"2","title":"Три","n":3}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(3));
+  r.link.clear();  // the reopen's own request is not part of the pick story
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) CHECK(t[0].find(R"("id":"0")") != std::string::npos);
+}
+
+TEST("copots: while a pick is pending a new sessions reply does not reshuffle the list") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // pending now
+  r.link.clear();  // the pick is on record; what matters is what follows
+  // An unsolicited-looking reply would renumber the snapshot under the pick.
+  r.bridge.on_link_text(R"({"type":"sessions","active":"0","items":[{"id":"0","title":"Другой","n":9}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));  // untouched until the history answers
+  // And the pick is never repeated automatically: past the confirmation
+  // deadline the screen says so, and nothing rides the wire again.
+  r.advance(11000);
+  CHECK(r.texts().empty());
+}
+
+TEST("copots: a reopened list shows the old rows for viewing only until the fresh snapshot") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"0","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));
+  // Close the list (the hold closes it) and open it again at once: the old rows
+  // stay on the screen, but the phone may have renumbered its tokens while the
+  // new request flies — nothing may be picked from them.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(800);  // past kDashboardCloseHoldMs: the hold closes the list
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // reopen: the request goes out again
+  CHECK(r.app->screen() == hg::Screen::Dashboard);
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));  // the old rows, for viewing only
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);  // walk the cursor
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // a pick from the stale snapshot: refused
+  CHECK(r.texts().empty());
+  r.advance(600);  // the refused press does not arm a double press
+  // The fresh answer makes the rows pickable again, with the fresh tokens.
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"4","title":"Новый","n":7},{"id":"2","title":"Старый","n":5}]})");
+  CHECK_EQ(r.app->model().dash.size(), size_t(2));
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  // The cursor stayed on the second row: the pick carries the FRESH snapshot's
+  // token for it — any of the old tokens ("0"/"1") would be a stale pick.
+  if (t.size() == 1) CHECK(t[0].find(R"("id":"2")") != std::string::npos);
+}
+
+TEST("copots: a long VOL+ while a pick is pending ends the wait; PTT works without history") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // pending now; PTT would be blocked
+  r.advance(600);
+  r.link.clear();  // the pick is on record; what matters is what follows
+  r.press(true);
+  CHECK(!r.hal.mic_on);  // still blocked: the pick is not confirmed
+  r.press(false);
+  r.advance(600);  // the blocked press does not arm a double press
+  // The hold asks for a new chat: the pending switch stops mattering, and the
+  // blocked turn ends without any history reply.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2000);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) CHECK(t[0].find(R"("type":"session_new")") != std::string::npos);
+  r.advance(600);
+  r.press(true);
+  CHECK(r.hal.mic_on);  // the wait is over: a whole utterance goes to the fresh chat
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);
+  bool switched = false;
+  for (const std::string& s : r.texts())
+    if (s.find(R"("type":"session")") == 0) switched = true;
+  CHECK(!switched);  // no pick of our own rode again
+}
+
+TEST("copots: a hold that stops a turn never starts a new chat on the same hold") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.press(true);
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
+  r.advance(300);  // the utterance is out; the phone is answering
+  CHECK(r.app->screen() == hg::Screen::Thinking);
+  r.link.clear();
+  // One gesture, press to release: the hold stops the turn ({"type":"cancel"}
+  // rides TEXT; the stock phone ignores it) and nothing else may follow while
+  // the button stays down past the new-chat threshold.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2500);  // kStopTurnHoldMs fires mid-hold; holding past kNewSessionHoldMs
+  CHECK(r.app->model().hint.find("New session in") == std::string::npos);  // no slide: no countdown, no chat
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t = r.texts();
+  CHECK_EQ(t.size(), size_t(1));
+  if (t.size() == 1) {
+    CHECK(t[0].find(R"("type":"cancel")") != std::string::npos);
+    CHECK(t[0].find(R"("session_new")") == std::string::npos);
+  }
+  CHECK(!r.hal.mic_on);
+  // A separate hold from the home screen still creates exactly one chat.
+  r.advance(600);
+  r.link.clear();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(2000);
+  r.app->on_button(hg::Button::Cancel, false);
+  const std::vector<std::string> t2 = r.texts();
+  CHECK_EQ(t2.size(), size_t(1));
+  if (t2.size() == 1) CHECK(t2[0].find(R"("type":"session_new")") != std::string::npos);
+}
+
+TEST("copots: a history reply after the list was closed still confirms the pick") {
+  Rig r(false, true);
+  r.secure();
+  r.link_up();
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.bridge.on_link_text(
+      R"({"type":"sessions","active":"","items":[{"id":"0","title":"Первый","n":3},{"id":"1","title":"Второй","n":5}]})");
+  r.app->on_button(hg::Button::Cancel, true);
+  r.app->on_button(hg::Button::Cancel, false);
+  r.app->on_button(hg::Button::Talk, true);
+  r.app->on_button(hg::Button::Talk, false);  // pending now
+  r.advance(600);
+  // The user closes the list before the phone answers; the pick stays pending.
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(800);
+  r.app->on_button(hg::Button::Cancel, false);
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.press(true);
+  CHECK(!r.hal.mic_on);  // still waiting for the phone
+  r.press(false);
+  r.advance(600);  // the blocked press does not arm a double press
+  r.bridge.on_link_text(R"({"type":"history","items":[{"r":0,"t":"вопрос"}]})");  // it answers
+  r.press(true);
+  CHECK(r.hal.mic_on);  // confirmed: the history is the switch's proof
+  for (int i = 0; i < 9; ++i) r.mic(1000);
+  r.press(false);
 }
 
 }  // namespace

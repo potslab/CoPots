@@ -100,6 +100,17 @@ class Framer {
   static constexpr size_t kTextCap = 512;  // the cube's TEXT assembly buffer
   static constexpr size_t kCtrlCap = 128;  // and its CTRL one
 
+  // The largest payload ONE ATT write may carry at this MTU (MTU-3, capped
+  // like the framer's own chunk buffer; 0 when the MTU carries nothing). A
+  // whole packet above it is rejected BEFORE the write — the stack does not
+  // check write lengths against the MTU (ble_att_clt_tx_write_cmd sends the
+  // PDU as-is), so a truncated packet can never be queued, let alone
+  // acknowledged. The port checks every whole Opus packet with it.
+  static constexpr size_t write_capacity(size_t mtu) {
+    size_t chunk = mtu > 3 ? mtu - 3 : 0;
+    return chunk > 247 ? 247 : chunk;
+  }
+
   explicit Framer(size_t cap);
 
   // TX: frames the payload, slices it into chunks of at most mtu-3 bytes and
@@ -174,6 +185,37 @@ class Link {
   // chunk. Queue acceptance again; the delivery itself comes back through
   // PttBridge::on_tail_delivered().
   virtual bool write_audio_tail(const uint8_t* packet, size_t len) = 0;
+  // The App closed the transport: the port must kill the leg for real
+  // (ble_gap_terminate) — a closed session leaves no live GATT connection
+  // behind. App thread, synchronous; the port answers with on_link_closed()
+  // when a session was open.
+  virtual void teardown() = 0;
+};
+
+// ---------------------------------------------------------------------------
+// The runtime SC gate: authenticated LE Secure Connections at every encryption
+// change — fresh pairing and bond-restore, both roles. The stack alone
+// doesn't do it: CONFIG_BT_NIMBLE_SM_SC_ONLY is checked only in the slave
+// PAIR_REQ branch (ble_sm.c:2042/2048); the master branch (pair_rsp_rx:2117)
+// checks just the key size, and ENC_RESTORE (ble_sm.c:1326) restores a legacy
+// bond without any SC check. The evidence the port supplies per leg: NUMCMP
+// is the SC-only pairing method for our IO caps (DisplayYesNo — a legacy MITM
+// pairing asks for the passkey instead), and a bond record carries the SC
+// flag it was paired with (ble_store_value_sec.sc, ble_sm.c:688–690). An
+// unauthenticated pairing that leaves no evidence is rejected by the gate's
+// authenticated check anyway.
+class ScGate {
+ public:
+  void begin_leg() { numcmp_ = false; legacy_io_ = false; }  // a new connection
+  void see_numcmp() { numcmp_ = true; }         // the SC-only method was seen
+  void see_legacy_io() { legacy_io_ = true; }   // passkey display/input: legacy pairing
+  // True when the encryption change may open the gate: a fresh SC pairing or
+  // an SC bond-restore.
+  bool allows(bool bond_record_sc) const { return !legacy_io_ && (numcmp_ || bond_record_sc); }
+
+ private:
+  bool numcmp_ = false;
+  bool legacy_io_ = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -268,6 +310,11 @@ class PttBridge final : public Transport {
   bool rx_seen_ = false;       // phone traffic since the last keepalive stamp
   uint32_t last_rx_ms_ = 0;    // the poll clock of that stamp
   std::string stt_acc_;        // the appended chunks of the phone's live transcript
+  // The turn the phone's TTS is speaking: stock Pots sends no turn id, so the
+  // bridge numbers turns itself and the App matches turn.end against it.
+  uint32_t turn_seq_ = 0;
+  std::string turn_id_;
+  std::string reply_acc_;      // the reply chunks accumulated from sentence_start
 };
 
 }  // namespace hg::copots
