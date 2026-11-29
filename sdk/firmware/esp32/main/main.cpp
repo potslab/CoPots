@@ -383,6 +383,19 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::WsClosed: app.on_transport_closed(text ? text : "closed"); break;
     case EventType::Mic:
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
+      // The PTT uplink runs libopus on THIS task, and libopus takes its scratch
+      // from the stack (alloca): a 60 ms frame at 16 kHz needs several KB more
+      // than a 20 ms one, which is why the 20 KB main stack overflowed on the
+      // first utterance. Watch the watermark so the next codec/config change
+      // shows up as a log line instead of a reboot.
+      {
+        static uint32_t low_seen = UINT32_MAX;
+        const uint32_t left = uxTaskGetStackHighWaterMark(nullptr);
+        if (left < low_seen) {
+          low_seen = left;
+          if (left < 6144) ESP_LOGW(TAG, "main stack low: %u bytes left", static_cast<unsigned>(left));
+        }
+      }
       break;
     case EventType::Console:
       ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
