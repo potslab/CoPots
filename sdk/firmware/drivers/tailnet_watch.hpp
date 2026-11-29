@@ -103,9 +103,9 @@ class TailnetWatch {
           gap_since_ = now;
         }
         up = now - gap_since_ < kDownGraceMs;
-        if (!up) detail = s.node == Node::Connected ? "Tailnet: Hermes host unreachable" : "Tailnet reconnecting";
+        if (!up) detail = s.node == Node::Connected ? "Tailnet: Pots host unreachable" : "Tailnet reconnecting";
       } else {
-        detail = "Reaching Hermes over the tailnet";
+        detail = "Reaching Pots over the tailnet";
       }
     }
     if (s.peer_up) poked_ = false;  // not while a grace keeps `up`: handshakes stay kPokeMs apart

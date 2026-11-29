@@ -168,7 +168,10 @@ struct Rig {
   int ids = 0;
 
   // A touch board: the screen stands in for the buttons.
-  explicit Rig(bool touch = true) : app(hal, profile(touch)) { hal.power = &power; }
+  explicit Rig(bool touch = true) : app(hal, profile(touch)) {
+    hal.power = &power;
+    fake.kv["language"] = "en";  // the device ships in Russian; a test says so when it cares
+  }
 
   static hg::DeviceProfile profile(bool touch) {
     hg::DeviceProfile p;
@@ -645,7 +648,7 @@ TEST("timer: rectangular panel: the top-bar line's amber part shrinks with the t
   CHECK_EQ(r.fake.at(250, 20), kAccentDim);  // the right half gone
 }
 
-TEST("timer: the alarm is green across the glass on a flash, and its Spanish text stays inside the panel") {
+TEST("timer: the alarm is green across the glass on a flash") {
   Rig r;
   r.fake.panel(466, 466, true);
   r.online();
@@ -660,11 +663,11 @@ TEST("timer: the alarm is green across the glass on a flash, and its Spanish tex
   CHECK_EQ(r.fake.at(2, 2), kBg);
 }
 
-TEST("timer: Spanish alarm text fits the smallest round and rectangular panels") {
+TEST("timer: the alarm text fits the smallest round and rectangular panels") {
   // 240 round: every drawn ink pixel is inside the glass.
   {
     Rig r;
-    r.fake.kv["language"] = "es";
+    r.fake.kv["language"] = "ru";  // the longest alarm wording the catalogue has
     r.fake.panel(240, 240, true);
     r.online();
     r.action("timer.start", R"({"seconds":2,"label":"Pasta"})");
@@ -681,12 +684,12 @@ TEST("timer: Spanish alarm text fits the smallest round and rectangular panels")
         }
     CHECK(ink > 0);
     CHECK_EQ(outside, 0);
-    CHECK_EQ(r.app.model().headline, std::string("TIEMPO AGOTADO"));
+    CHECK_EQ(r.app.model().headline, std::string("ТАЙМЕР!"));
   }
   // 128 x 128 rectangular: the text keeps off the edge columns.
   {
     Rig r(false);
-    r.fake.kv["language"] = "es";
+    r.fake.kv["language"] = "ru";
     r.fake.panel(128, 128, false);
     r.online();
     r.action("timer.start", R"({"seconds":2,"label":"Pasta"})");
@@ -707,7 +710,7 @@ TEST("timer: Spanish alarm text fits the smallest round and rectangular panels")
 
 TEST("timer: the alarm's label stays clear of the hint at the bottom") {
   for (int size : {240, 466}) {
-    for (const char* lang : {"en", "es"}) {
+    for (const char* lang : {"en", "ru"}) {
       auto render = [&](const std::string& label) {
         Rig r;
         r.fake.kv["language"] = lang;

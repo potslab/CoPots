@@ -1,0 +1,15 @@
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hgsim.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_core_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_copots_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_copots_codec_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_cores3_board_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_core_cjk.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_cjk_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/hg_tailtiny_tests.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/test.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/edit_cache.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/CMakeFiles/rebuild_cache.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/core/CMakeFiles/hg_core.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/core/CMakeFiles/test.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/core/CMakeFiles/edit_cache.dir
+/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/core/CMakeFiles/rebuild_cache.dir

@@ -48,6 +48,8 @@ bool parse_expression(std::string_view name, Expression& out) {
   return false;
 }
 
+size_t face_bytes() { return bits_bytes(); }
+
 bool parse(std::string_view base64, Face& out) {
   const size_t n = bits_bytes(), total = n + kAnchorBytes;
   if (base64.size() != (total + 2) / 3 * 4) return false;

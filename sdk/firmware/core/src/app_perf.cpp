@@ -25,7 +25,7 @@ const char* bench_name(int b) {
 std::string bench_transcript() {
   static const char* const kWords[] = {"the", "gadget", "renders", "each", "band", "of", "text", "from", "a",
                                        "model", "and", "flushes", "only", "what", "changed", "since", "last",
-                                       "frame", "while", "Hermes", "keeps", "talking"};
+                                       "frame", "while", "Pots", "keeps", "talking"};
   constexpr size_t kCount = sizeof(kWords) / sizeof(kWords[0]);
   std::string out;
   for (size_t p = 0; p < 60; ++p) {

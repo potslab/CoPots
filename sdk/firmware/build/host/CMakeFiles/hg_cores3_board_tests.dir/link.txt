@@ -1,0 +1,1 @@
+/usr/sbin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/hg_cores3_board_tests.dir/link.d CMakeFiles/hg_cores3_board_tests.dir/tests/main.cpp.o CMakeFiles/hg_cores3_board_tests.dir/tests/test_cores3_board.cpp.o CMakeFiles/hg_cores3_board_tests.dir/esp32/main/board.cpp.o -o hg_cores3_board_tests

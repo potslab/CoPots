@@ -139,15 +139,15 @@ bool is_secret(std::string_view key) { return key == "token" || key == "wifi_pas
 // Settings a board with DeviceProfile::tailnet adds (docs/tailnet.md).
 const char* const kTailnetKeys[] = {"tailnet", "ts_key"};
 
-// " en es ... auto": the `language` setting's values.
+// " en ru ... auto": the `language` setting's values.
 std::string language_codes() {
   std::string out;
   for (size_t i = 0; i < i18n::kLangCount; ++i) out += std::string(" ") + i18n::info(static_cast<i18n::Lang>(i)).code;
   return out + " auto";
 }
 
-// The language Hermes names in `welcome` (its own ids: "es", "pt-br", "zh-hant"), as one this firmware
-// has: the id itself, else its primary subtag ("es-mx" -> "es"). None when it has neither.
+// The language Pots names in `welcome` (its own ids: "pt-br", "zh-hant"), as one this firmware
+// has: the id itself, else its primary subtag ("pt-br" -> "pt"). None when it has neither.
 std::optional<i18n::Lang> hermes_language(std::string_view id) {
   std::string lowered(id);
   for (char& c : lowered) {

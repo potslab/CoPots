@@ -831,9 +831,13 @@ void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
     if (m.battery_low) col = kRed;
     if (m.battery_charging) col = kGreen;
     const int t = std::max(1, s);                  // outline thickness
-    c.fill_rect(x, y, bw, bh, kDim);               // outline
+    // While charging the cell's own frame goes green, so an almost empty cell
+    // still reads as charging: with every segment dark there would otherwise be
+    // no green at all, and only the white bolt would say anything.
+    const uint16_t ring = m.battery_charging ? kGreen : kDim;
+    c.fill_rect(x, y, bw, bh, ring);               // outline
     c.fill_rect(x + t, y + t, bw - 2 * t, bh - 2 * t, panel_.round ? bg_ : kBar);
-    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, kDim);  // terminal nub
+    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, ring);  // terminal nub
     const int seg_gap = std::max(1, s);
     const int seg_w = (bw - 2 * t - 2 * seg_gap - 3 * seg_gap) / 4;
     for (int i = 0; i < 4; ++i) {

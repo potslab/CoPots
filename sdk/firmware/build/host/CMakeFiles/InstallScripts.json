@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/cmake_install.cmake",
+		"/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/core/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

@@ -1,0 +1,773 @@
+Start testing: Nov 29 15:06 MSK
+----------------------------------------------------------
+1/6 Testing: hg_core_tests
+1/6 Test: hg_core_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_core_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_core_tests" start time: Nov 29 15:06 MSK
+Output:
+----------------------------------------------------------
+[ ok ] json: round trip preserves structure and escapes
+[ ok ] json: unicode escapes decode to utf-8, including surrogate pairs
+[ ok ] json: malformed input and excessive nesting are rejected
+[ ok ] json: missing keys and wrong types fall back safely
+[ ok ] crypto: sha256 matches FIPS vectors
+[ ok ] crypto: hmac-sha256 matches RFC 4231 vectors
+[ ok ] crypto: base64 round trips every length
+[ ok ] crypto: base64 into a buffer stops at its end
+[ ok ] protocol: identity and auth mac match the host implementation
+[ ok ] protocol: binary frame header round trips
+[ ok ] canvas: word wrap keeps words whole and splits overlong ones
+[ ok ] canvas: drawing respects the row clip
+[ ok ] canvas: a band canvas writes only the rows its framebuffer holds
+[ ok ] canvas: read_pixel returns what was drawn, logical, and 0 outside
+[ ok ] vad: speech followed by silence ends the utterance
+[ ok ] vad: a whistle above the voice band is neither speech nor silence broken
+[ ok ] vad: blocks that are not whole milliseconds add up to the time they hold
+[ ok ] vad: silence alone gives up
+[ ok ] app: connects after boot and sends a hello describing the device
+[ ok ] app: hello announces the speaker's playback buffer when the port knows it
+[ ok ] app: first contact enrolls the key, later contact proves it with an HMAC
+[ ok ] app: the device key persists across restarts
+[ ok ] app: unpaired devices show the pairing code until approved
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:425: r.app.model().headline == std::string("Refused by a route")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:426: r.app.model().detail == std::string("Remove its route on the Hermes host.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:433: r.app.model().detail == asking
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:436: r.app.model().detail == asking
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:444: r.app.model().detail == asking
+[FAIL] app: a device a route refuses says so until a new connection or approval
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:458: r.app.model().headline == std::string("Refused by a route")
+[FAIL] app: a refusal for a route drops a pairing code shown before
+[ ok ] app: push-to-talk streams audio and shows the reply
+[ ok ] ring: the listening arc grows with the seconds and turns amber in the last 5 s
+[ ok ] app: a turn lasts from TALK until the reply has finished playing
+[ ok ] app: a reply that arrives on its own is a turn while it plays, and a lost connection ends one
+[ ok ] app: microphone frames the link refused are counted when the recording ends
+[ ok ] app: microphone audio goes in 40 ms frames whatever size the port delivers
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:669: r.app.model().detail == std::string("Couldn't send the recording")
+[FAIL] app: a recording whose end can't be sent says so instead of waiting for a reply
+[ ok ] app: tap mode hears speech at the board's microphone level
+[ ok ] app: a held recording with no speech in it is not sent, on a board that asks for it
+[ ok ] app: a short tap is discarded instead of sent
+[ ok ] app: reply audio plays through the speaker and barge-in stops it
+[ ok ] app: a speaker decoder adds its format to hello and decodes compressed reply audio
+[ ok ] app: agent actions run on the device and report results
+[ ok ] app: lost connections retry with backoff
+[ ok ] app: a silent server is detected by the heartbeat timeout
+[ ok ] app: traffic_at counts every frame from Hermes but its heartbeat ping
+[ ok ] app: console reconfigures the server and reconnects
+[ ok ] app: diag reports the core's state plus what the port adds
+[ ok ] app: the hub's diag request gets the console's report and the recent log
+[ ok ] app: log sets a tag's level through the port and refuses unknown levels
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1108: r.app.model().detail.find("9.9.9: 0% of 40 KB") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1119: r.app.model().detail == std::string("firmware 9.9.9: 100% of 40 KB")
+[FAIL] ota: an authorized image streams in, is checked, and the device restarts into it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1166: r.app.model().detail.find("Update failed: not an app image") != std::string::npos
+[FAIL] ota: the device refuses images it can't trust or hold
+[ ok ] ota: a missing chunk, a stall or a dropped connection abandons the update
+[ ok ] ota: a newly installed firmware is kept once it reaches Hermes
+[ ok ] app: sensor readings are reported, rate limited
+[ ok ] app: the mascot fills idle, listening and thinking screens
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1284: r.app.screen() == hg::Screen::Responding && r.app.model().hero && r.app.model().speaking
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1285: r.app.model().detail == std::string("It is")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1286: int(r.app.model().caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+[FAIL] app: text, then speech: the face talks over the reply's latest lines, and the text shows when it ends
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+[FAIL] app: speech, then text: the face talks from the start, and the text shows when the speech ends
+[ ok ] app: a reply with no speech is text from its first words
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1338: r.app.screen() == hg::Screen::Responding && !r.app.model().hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1339: r.app.model().body == std::string(kLongReply)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1340: r.fake.spk_open && !r.fake.mic_on
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1341: r.fake.last("audio.start") == nullptr
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1259: m.hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1260: int(m.caption_lines) == 2
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1262: nl != std::string::npos
+[FAIL] app: a tap or a scroll during speech shows the whole text, and the speech goes on
+[ ok ] app: a question or a short card over a reply keeps its tap
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1423: r.app.model().hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1429: r.app.model().scroll == 0
+[FAIL] app: a long reply spoken under the caption gives its first page the whole reading time after the speech
+[ ok ] app: where the face and two caption lines don't fit, a spoken reply shows its text as before
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1459: !r.app.model().hero
+[FAIL] app: a finished reply stays readable, then the mascot returns; UP brings it back
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1509: lost.app.model().detail == std::string("No reply from Hermes")
+[FAIL] app: once Hermes starts the turn, Thinking waits with the screen lit through a long task
+[ ok ] app: a reply the screen went dark on comes back with the wake until an input meets it
+[ ok ] app: an input over the mascot leaves the reply unread
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1589: r.app.screen() == hg::Screen::Responding && r.app.model().hero
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1599: !r.app.model().hero
+[FAIL] app: a press over the speaking mascot leaves the reply unread
+[ ok ] app: PWR over a card leaves the reply under it unread
+[ ok ] app: hero animation redraws only a slice of the screen
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1643: r.fake.last("cancel") != nullptr
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1649: r.app.model().hint.find("New session in") == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1655: r.fake.last("cancel") == nullptr
+[FAIL] app: holding CANCEL starts a new session; a short press still cancels
+[ ok ] app: a new session discards a recording in progress
+[ ok ] app: rendering is deterministic for the same model
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1689: r.app.model().yes == std::string("TALK: Yes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1690: r.app.model().no == std::string("CANCEL: No")
+[FAIL] app: a question from Hermes shows the mascot with TALK/CANCEL answers
+[ ok ] app: a question sent to an unpaired device is still answered by TALK
+[ ok ] app: CANCEL answers no and holding it does not start a new session
+[ ok ] app: a question waits for a recording, and can be withdrawn or expire
+[ ok ] app: connection, pairing and setup screens show the mascot
+[ ok ] app: short cards sit under the mascot, long ones use the text layout
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1828: manual < before
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1830: r.app.model().scroll == manual
+[FAIL] app: long replies page themselves; UP/DOWN pauses the paging
+[ ok ] app: on a round panel everything stays inside the circle
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1872: r.app.model().hint == std::string("Hold the screen to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1879: r.app.model().detail == std::string("Lift your finger to send")
+[FAIL] touch: hold to talk, lift to send
+[ ok ] touch: with touch_wake off, a dark screen ignores the touchscreen until a key lights it
+[ ok ] touch: touch_wake stays on without a key to wake the screen, and takes only on or off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1939: r.app.model().detail == std::string("Screen timeout")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1941: r.app.model().detail == std::string("Touch wakes screen")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1942: r.app.model().body.rfind("On\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1945: r.app.model().body.rfind("Off\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1946: !r.app.touch_wake()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1947: r.fake.kv["touch_wake"] == std::string("off")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1950: r.app.model().body.rfind("On\n", 0) == 0
+[FAIL] touch: the Touch wakes screen item follows Screen timeout on a touchscreen with a wake key, and toggles
+[ ok ] touch: the Touch wakes screen item is never offered without a wake key or a touchscreen
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1993: r.app.model().hint == std::string("Hold the screen to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:1996: r.app.model().hint == std::string("hold BOOT to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2008: r.app.model().hint == std::string("hold BOOT to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2012: r.app.model().detail == std::string("Release BOOT to send")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2030: r.app.model().hint == std::string("BOOT to reply")
+[FAIL] touch: with touch_talk off, holds and taps on the screen never record in hold mode; BOOT does
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2044: r.app.model().hint == std::string("tap BOOT to talk")
+[FAIL] touch: with touch_talk off in tap mode, a screen tap neither starts nor sends a recording
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2071: r.app.model().yes == std::string("Tap: Yes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2093: r.app.model().hint == std::string("Tap the screen to stop")
+[FAIL] touch: with touch_talk off, the screen still answers questions, works settings and stops an alarm
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2122: r.app.model().hint == std::string("Hold the screen to talk")
+[FAIL] touch: touch_talk takes only on or off, survives a restart, and stays on without a TALK key
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2137: r.app.model().detail == std::string("Talk mode")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2139: r.app.model().detail == std::string("Touch to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2140: r.app.model().body == std::string("On\nTouch the screen to talk.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2143: r.app.model().body == std::string("Off\nTalk with BOOT; touch only navigates.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2144: !r.app.touch_talk()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2145: r.fake.kv["touch_talk"] == std::string("off")
+[FAIL] touch: the Touch to talk item follows Talk mode on a touchscreen with a TALK key, and toggles
+[ ok ] touch: the Touch to talk item is never offered without a TALK key or a touchscreen
+[ ok ] touch: swipe down while holding discards the recording
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2192: r.app.model().yes == std::string("Tap: Yes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2193: r.app.model().no == std::string("Swipe: No")
+[FAIL] touch: tap answers yes, swipe answers no, sideways drags do nothing
+[ ok ] touch: swipes can be turned off; board settings go through the console
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2249: r.app.model().detail == std::string("Speaker volume")
+[FAIL] settings: physical chord opens locally and saves volume, brightness and talk mode
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2284: r.app.model().detail == std::string("Microphone check")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2291: r.app.model().body.find("Local only") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2296: r.app.model().detail == std::string("Speaker check")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2301: r.app.model().body.find("Tone finished") != std::string::npos
+[FAIL] settings: hardware checks are local and prompts release the microphone
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2331: r.app.model().detail == std::string("Speaker volume")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2335: r.app.model().detail == std::string("Speaker volume")
+[FAIL] settings: title hold and a drag on the list work without starting a recording
+[ ok ] settings: round 360 target holds without recording and leaves TALK outside it
+[ ok ] settings: round 466 target holds without recording and leaves TALK outside it
+[ ok ] settings: round header redraws its return label and restores settings label
+[ ok ] settings: round target is drawn only while the hold works
+[ ok ] settings: rectangular boards keep the full-width title strip and their header
+[ ok ] power: idle screen dims, sleeps and consumes the wake input without recording
+[ ok ] power: the power key turns the screen off and back on, without a screen timeout
+[ ok ] power: other input wakes a screen the power key turned off, and only wakes it
+[ ok ] power: a prompt turns a screen the power key turned off back on
+[ ok ] power: a dark screen stays dark while the connection drops and comes back
+[ ok ] power: a lit screen stays lit while reconnecting, as before
+[ ok ] power: the power key brings a dimmed screen back to full brightness
+[ ok ] doze: a dark, idle screen on battery dozes; any input ends it before drawing
+[ ok ] doze: external power never dozes, and plugging in ends a doze within 100 ms
+[ ok ] doze: an unknown power source counts as plugged in
+[ ok ] doze: a prompt or a lost connection ends it; Screen timeout dozes too
+[ ok ] doze: without Wi-Fi it keeps dozing between join attempts; reconnecting to Hermes is awake
+[ ok ] doze: boards without a power reading never doze
+[ ok ] face down: off by default; a motion board lying face down stays lit
+[ ok ] face down: set face_down_sleep takes on or off only, and the choice survives a restart
+[ ok ] face down: the screen goes dark, listening is cancelled and Hermes is told; turned over it lights
+[ ok ] face down: a reply being spoken goes quiet, the turn goes on, and its text waits for the turn-over
+[ ok ] face down: speech that arrives face down plays nothing, and its text waits for the turn-over
+[ ok ] face down: nothing lights the screen - a press, a question, brightness and volume changes
+[ ok ] face down: a ringing alarm goes quiet; a timer that ends face down rings with a dark screen
+[ ok ] face down: a sensor that stops reporting for two seconds lights the screen
+[ ok ] face down: turning the setting off while face down lights the screen on the next tick
+[ ok ] face down: boards without a motion sensor or without a backlight never offer it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2975: r.app.model().detail == std::string("Screen timeout")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2977: r.app.model().detail == std::string("Face-down sleep")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2978: r.app.model().body.rfind("Off\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2981: r.app.model().body.rfind("On\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2984: r.app.model().body.rfind("Off\n", 0) == 0
+[FAIL] face down: the settings item follows Screen timeout, shows Off and toggles
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:2996: r.app.model().detail == std::string("Speaker volume")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3006: r.app.model().detail == std::string("Speaker volume")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3012: r.app.model().detail == std::string("Microphone check")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3023: r.app.model().detail == std::string("Microphone check")
+[FAIL] power: an idle settings menu sleeps on every view; the wake input restores it where it was
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3061: r.app.model().detail == std::string("Power off")
+[FAIL] power: failed readings replace stale data and shutdown requires a second local selection
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3113: r.app.model().detail == std::string("Low battery\nConnect USB to charge")
+[FAIL] battery alert: each level lights the dark screen once per discharge, and a press closes it and acts
+[ ok ] battery alert: never on USB, and only charging clear of a level rearms it
+[ ok ] battery alert: waits for a quiet screen and gives way to a turn or a question
+[ ok ] battery alert: the power key closes it and darkens the screen as usual
+[ ok ] battery alert: on a touchscreen a touch closes it and acts on the screen underneath
+[ ok ] battery alert: a touch that wakes a dark screen is only a wake, as before
+[ ok ] battery alert: beeps by default, once with each alert, and battery_alert_sound off keeps it silent
+[ ok ] tones: each note lasts its time plus its gap, and starts and ends silent
+[ ok ] battery alert: the indicator turns red at 15%, or at the highest alert level when higher
+[ ok ] charging notice: PWR that closes it leaves the reply it covered unread
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3386: r.app.model().detail == std::string("Charging")
+[FAIL] charging notice: plugging in lights the dark screen with the level, which then times out as usual
+[ ok ] charging notice: replaces the low battery alert, a press closes it and acts, and no timeout darkens it back
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3456: r.app.model().detail == std::string("Charging screen")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3457: r.app.model().body.rfind("On\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3460: r.app.model().body.rfind("Off\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3461: r.fake.kv["charging_notice"] == std::string("off")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3467: !r.app.charging_notice()
+[FAIL] charging notice: off leaves the screen dark, and the settings item toggles it
+[ ok ] charging notice: silent by default; charging_sound on chirps once on plugging in
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3516: r.app.model().detail == std::string("Battery full\nYou can unplug")
+[FAIL] full battery: once per charge, when charging ends or the gauge reaches 100%, with a chime
+[ ok ] full battery: on the StopWatch a charger pausing below a full cell is not the end of the charge
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3612: r.app.model().detail == std::string("Full battery sound")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3613: r.app.model().body.rfind("Off\n", 0) == 0
+[FAIL] full battery: the screen is on by default and the chime off, so a charge ending at night is silent
+[ ok ] battery alert: on a voltage estimate, a charger's high reading rearms nothing until the battery reads clear
+[ ok ] charging notice: a driver that reports only charging shows no plug-in when a charge stops and resumes
+[ ok ] full battery: a failed reading keeps the charge, and the chime alone waits for a free speaker
+[ ok ] full battery: the screen and the chime are separate settings, and a busy screen waits
+[ ok ] full battery: a charger still starting up, or flickering off for a reading, is no full battery
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3800: r.app.model().detail == std::string(item.label)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3808: reached_off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3800: r.app.model().detail == std::string(item.label)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3808: reached_off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3800: r.app.model().detail == std::string(item.label)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3808: reached_off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3800: r.app.model().detail == std::string(item.label)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3808: reached_off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3800: r.app.model().detail == std::string(item.label)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3808: reached_off
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3819: r.app.model().body.rfind("Off\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3822: r.fake.kv["charging_sound"] == std::string("on")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3825: r.fake.kv["charging_sound"] == std::string("off")
+[FAIL] power notices: every notice and sound is optional, from the settings and from the console
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3854: r.app.model().detail == std::string("Low battery alert")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3855: r.app.model().body.rfind("At 20%, 10%, 5%\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3861: r.fake.kv["battery_alert"] == std::string(expected[i])
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3862: r.app.model().body.rfind(shown[i], 0) == 0
+[FAIL] battery alert: the setting takes off or up to three levels, and the settings item steps through presets
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3874: r.app.model().detail == std::string("Low battery sound")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3875: r.app.model().body.rfind("On\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3878: r.app.model().body.rfind("Off\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3879: r.fake.kv["batt_alert_snd"] == std::string("off")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3882: r.app.model().body.rfind("On\n", 0) == 0
+[FAIL] battery alert: the Low battery sound item turns the beep off and on
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3919: count(green) > 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3924: count(green) >= 10
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3935: count(green) > 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3919: count(green) > 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3924: count(green) >= 10
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3935: count(green) > 0
+[FAIL] battery indicator: the top band shows the level, colours charging and low, and hides without a reading
+[ ok ] display: an emissive panel leaves its background unlit; a backlit one keeps near black
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:3997: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4000: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4003: int(r.app.model().battery) == -1
+[FAIL] battery estimate: voltage requires opt-in and selecting percentage produces text only
+[ ok ] battery estimate: plausible limits, missing inputs and explicit absence control visibility
+[ ok ] battery estimate: voltage and charging change at normal five-second polls and failure clears them
+[ ok ] battery estimate: native percentages including zero take precedence without requiring voltage
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4133: int(r.app.model().battery) == -1
+[FAIL] battery estimate: disabling and clearing hide only the derived value immediately
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4150: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4175: int(reset.app.model().battery) == -1
+[FAIL] battery estimate: both settings survive a fresh App and factory reset removes the opt-in
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4198: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4198: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4198: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4198: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4203: int(r.app.model().battery) == -1
+[FAIL] battery estimate: invalid saved values and rejected writes never activate it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4225: r.fake.kv["battery_display"] == std::string("icon")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4227: r.app.model().battery_icon && !r.app.model().battery_text
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4229: r.fake.kv["battery_display"] == std::string("percentage")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4230: !r.app.model().battery_icon && r.app.model().battery_text
+[FAIL] battery estimate: Power-page selection uses the display value and changes only indicator style
+[ ok ] battery estimate: raw status and gateway telemetry remain unestimated, including unavailable transitions
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4298: int(r.app.model().battery) == -1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4326: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4327: r.app.model().body.find("Indicator: Off\nTALK to change") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4334: r.app.model().body.find(std::string("Indicator: ") + step.shown + "\n") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4335: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4334: r.app.model().body.find(std::string("Indicator: ") + step.shown + "\n") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4335: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4334: r.app.model().body.find(std::string("Indicator: ") + step.shown + "\n") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4335: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4334: r.app.model().body.find(std::string("Indicator: ") + step.shown + "\n") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4335: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4334: r.app.model().body.find(std::string("Indicator: ") + step.shown + "\n") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4335: r.app.model().detail == std::string("Battery and power")
+[FAIL] battery indicator: off by default, follows readings once chosen, and each select picks the next style
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4356: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4365: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4365: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4364: r.fake.kv.find("battery_display") == r.fake.kv.end()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4365: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4369: r.app.model().body.find("Indicator: Off") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4371: r.fake.kv["battery_display"] == std::string("icon")
+[FAIL] battery indicator: the battery page offers it only when a percentage can appear
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4384: r.app.model().detail == std::string("Battery and power")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4385: r.app.model().body.find("Indicator: Off\nTap to change") != std::string::npos
+[FAIL] battery indicator: touch screens say tap
+[ ok ] battery indicator: boards without a power driver have no battery page
+[ ok ] power: a peripheral rail cannot be selected as device power-off
+[ ok ] Wi-Fi setup: bounded credentials require the current session and never replace valid output on failure
+[ ok ] Wi-Fi setup: the tailnet fields are optional and the auth key is checked
+[ ok ] Wi-Fi setup: private instructions stay out of diagnostics and prompts close the temporary network
+[ ok ] Wi-Fi setup: the screen carries a scannable code for the temporary network
+[ ok ] Wi-Fi setup: a port without credentials still shows the text screen
+[ ok ] Wi-Fi setup: the code is drawn inside the content band, dark on light
+[ ok ] Wi-Fi setup: a code that does not fit beside the instructions leaves the text screen
+[ ok ] display: a banded framebuffer shows the same screens as a whole-panel one
+[ ok ] display: the Wi-Fi code reaches the panel from a banded framebuffer
+[ ok ] display: a banded framebuffer doesn't offer images, and refuses one sent anyway
+[ ok ] Wi-Fi setup: opening from USB releases an active talk button
+[ ok ] app: a setting that can't be saved is reported, not silently kept in memory
+[ ok ] app: the device still gets an identity when its key can't be saved
+[ ok ] app: wifi saves, lists, joins and forgets networks without showing passwords
+[ ok ] app: wifi refuses bad networks, a sixth network and malformed commands
+[ ok ] app: set wifi_ssid and wifi_pass put a network first and keep the others
+[ ok ] app: factory-reset forgets every saved network
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4899: find_setting(r, "Back to Hermes")
+[FAIL] phone: boards without Bluetooth have no phone item, command or status
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4912: find_setting(r, "Phone app")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4913: r.app.model().body.find("No phone paired") == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4916: phone.pair_calls == 1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4917: r.app.phone_pairing_open()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4918: !r.app.settings_open()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4919: r.app.screen() == hg::Screen::Setup
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4920: r.app.model().headline == std::string("Pair a phone")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4921: !r.app.open_settings()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4922: r.app.console("phone") == std::string("@phone {\"paired\":0,\"connected\":false,\"pairing\":true}")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4925: r.app.model().headline == std::string("Code 000042")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4928: !r.fake.mic_on
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4934: phone.close_calls == 1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4935: r.app.model().hint == std::string("Phone paired")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4941: find_setting(r, "Phone app")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4942: r.app.model().body.find("Phone connected.") == 0
+[FAIL] phone: the settings item opens pairing, shows the passkey and closes when paired
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4962: r.app.model().hint == std::string("Phone pairing closed")
+[FAIL] phone: the window closes on cancel and after two minutes; a late passkey is ignored
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:4992: r.app.model().hint == std::string("Phone pairing failed")
+[FAIL] phone: Wi-Fi setup, a question and failed pairing each end the window
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5003: r.app.model().hint == std::string("Bluetooth unavailable")
+[FAIL] phone: Bluetooth that won't start leaves no window; forget and factory-reset remove phones
+[ ok ] phone: the pairing screen stays lit through the screen timeout
+[ ok ] power: Hermes is told at once when the screen goes dark and lights up
+[ ok ] power: a device that reconnects in the dark says so in its hello
+[ ok ] dashboard: the hello offers it, versioned, with the rows that fit
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5132: r.app.model().detail == std::string("CANCEL shows sessions")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5140: rows[1].value == "busy" && rows[1].tone == hg::DashRow::Tone::Busy
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5141: rows[2].value == "approval" && rows[2].tone == hg::DashRow::Tone::Waiting
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5142: rows[3].value == "idle" && rows[3].tone == hg::DashRow::Tone::Dim
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5146: r.app.model().headline == std::string("1 waiting")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5147: r.app.model().hint == std::string("CANCEL to close")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5153: r.app.model().headline == std::string("All idle")
+[FAIL] dashboard: arrives quietly, opens with CANCEL on the idle screen and closes with it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5187: r.app.model().detail == std::string("Ask me anything")
+[FAIL] dashboard: talking or a question takes over; a lost connection forgets it
+[ ok ] dashboard: a session's state shows in its colour, and long lists page
+[ ok ] battery alert and charging notice: show over an open dashboard, which is still there after
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5257: r.app.model().detail == std::string("Swipe down for sessions")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5261: r.app.model().hint == std::string("Swipe down to close")
+[FAIL] dashboard: touch boards open it with a swipe down
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5270: r.app.model().headline == std::string("Hi, I'm Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5271: r.app.model().hint == std::string("hold TALK to talk")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5272: r.app.model().lang == hg::i18n::Lang::En
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5282: r.app.model().headline == std::string("Hi, I'm Hermes")
+[FAIL] language: English by default, and set language switches the device's own text
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5288: r.app.console("set language xx") == std::string("@error language must be one of: en es auto")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5289: r.app.console("set language ES") == std::string("@error language must be one of: en es auto")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5291: r.app.model().headline == std::string("Hi, I'm Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5295: r.app.model().lang == hg::i18n::Lang::En
+[FAIL] language: an unknown code is refused and changes nothing
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5305: again.model().detail == std::string("iniciando - fw 1.2.3")
+[FAIL] language: the choice survives a restart
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5312: find_setting(r, "Language")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5313: r.app.model().body.find("English") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5316: r.fake.kv["language"] == std::string("es")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5318: r.app.model().headline == std::string("Ajustes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5319: r.app.model().detail == std::string("Idioma / Language")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5320: r.app.model().body.find("Español") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5323: r.fake.kv["language"] == std::string("auto")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5324: r.app.model().detail == std::string("Language")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5325: r.app.model().body.find("Automatic, as Hermes: English") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5328: r.fake.kv["language"] == std::string("en")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5329: r.app.model().detail == std::string("Language")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5331: find_setting(r, "Back to Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5332: find_setting(r, "Speaker volume")
+[FAIL] language: the settings menu has a Language item that steps through the languages
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5351: res && (*res)["ok"].as_bool() && (*res)["result"]["language"].as_string() == "es"
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5352: r.app.model().headline == std::string("Hola, soy Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5355: res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en es auto"
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5359: r.fake.kv["language"] == std::string("es")
+[FAIL] language: the agent can set it through the screen.language action
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5366: r.app.model().hint == std::string("Mantén la pantalla y habla")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5369: r.app.model().headline == std::string("Escuchando")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5370: r.app.model().detail == std::string("Suelta para enviar")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5371: r.app.model().hint == std::string("Desliza: descartar")
+[FAIL] language: a touch board's control phrase is translated with the rest
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5384: rows[0].label == std::string("Sesiones de Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5385: rows[1].value == std::string("ocupada")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5386: rows[2].value == "aprobar" && rows[2].tone == hg::DashRow::Tone::Waiting
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5387: rows[3].value == std::string("en reposo")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5388: rows[4].label == std::string("Estado")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5390: r.app.model().headline == std::string("Esperan: 1")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5391: r.app.model().hint == std::string("CANCEL: cerrar")
+[FAIL] language: the dashboard's headings and states are translated
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5401: r.app.model().headline == std::string("Falta configurar")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5402: r.app.model().detail.rfind("No hay servidor de Hermes configurado", 0) == 0
+[FAIL] language: the status report keeps its English reason while the screen translates it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5416: r.app.model().headline == std::string("Hi, I'm Ops")
+[FAIL] profiles: hello offers switching; welcome brings the roster
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5424: r.app.model().headline == std::string("Hi, I'm Hermes")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5426: find_setting(r, "Hermes profile")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5431: select != nullptr
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5436: r.app.model().body.find("Ops") != std::string::npos
+[FAIL] profiles: settings ask Hermes for the next profile and keep what it confirms
+[ ok ] profiles: without a roster the settings menu has no profile entry
+[ ok ] profiles: no switching while a turn runs or before pairing
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5480: r.app.model().detail == std::string("Finish this turn first")
+[FAIL] profiles: a stored profile Hermes no longer offers is dropped; the console cannot set one
+[ ok ] profiles: hello names only the stored choice, through reconnects and settings edits
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5537: r.app.model().detail.rfind("Swipe to change", 0) == size_t(0)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5560: r.app.model().dash[0].tone == hg::DashRow::Tone::Waiting
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5537: r.app.model().detail.rfind("Swipe to change", 0) == size_t(0)
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5560: r.app.model().dash[0].tone == hg::DashRow::Tone::Waiting
+[FAIL] profiles: a quick tap on the name opens the grid; a hold on it talks
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5591: r.app.model().detail == std::string("Switching to Ops...")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5593: r.app.model().headline == std::string("Hi, I'm Ops")
+[FAIL] profiles: a tap on a row asks Hermes for it; a hold or a swipe down picks nothing
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5603: r.app.model().detail == std::string("Switch not allowed")
+[FAIL] profiles: a refused switch keeps the profile; no list while a turn runs
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5622: r.app.model().headline == std::string("Hi, I'm Research Assistant")
+[FAIL] profiles: a long name never runs under the name panel's marker
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5658: buttons.app.model().detail == std::string("Change in Settings")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5660: !buttons.app.open_profile_picker()
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5665: tap.app.model().detail == std::string("Swipe to change")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5673: single.app.model().headline == std::string("Hi, I'm Hermes")
+[FAIL] profiles: buttons show Change in Settings, tap-to-talk the swipe; one profile shows nothing new
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5689: r.app.model().detail.rfind("Swipe to change", 0) == size_t(0)
+[FAIL] profiles: with touch_talk off, the name is a tap target in tap-to-talk mode too; a hold on it records nothing
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5733: r.app.model().detail == std::string("Switching to Ops...")
+[FAIL] profiles: one switch at a time; a later pick waits for Hermes's answer
+[ ok ] profiles: no answer to a switch reconnects, and the welcome says which profile answers
+[ ok ] profiles: the name and every grid cell are about 7 mm tall and wide on each touch board, any grid
+[ ok ] profiles: the 2.06 and the round 1.75 show the grid asked for; few profiles get big icons
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:5934: r.app.model().headline == std::string("Hi, I'm Profile 10")
+[FAIL] profiles: a swipe from right to left on Ready opens the grid at the current profile's page; on the grid it turns the page
+[ ok ] profiles: a sideways swipe opens nothing while a turn runs, on other screens or with one profile; a hold still talks
+[ ok ] profiles: a profile's initial is always a capital letter
+[ ok ] profiles: the grid dims and darkens on the screen timeout; a touch on it keeps it lit
+[ ok ] profiles: PWR on the grid goes back to Ready with the screen lit; the next press darkens it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6036: m.dash[4].label == std::string("Settings")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6036: m.dash[4].label == std::string("Settings")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6058: es.app.model().dash.back().label == std::string("Ajustes")
+[FAIL] profiles: the grid ends with a Settings cell that opens Settings, pages like a profile and is never current
+[ ok ] profiles: a profiles message replaces the list, and an open grid updates in place
+[ ok ] profiles: a shorter list keeps the grid's page, or moves it to the last page there is
+[ ok ] protocol: a message type the device doesn't know changes nothing
+[ ok ] profiles: a welcome brings up to 32 profiles; the rest are dropped
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6133: find_setting(r, "Profiles per page")
+[FAIL] profiles: profile_grid is 4, 6, 9 or 16, and the settings item steps through them
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6162: r.app.model().detail == std::string("Switching to Lab...")
+[FAIL] profiles: a reset Hermes sends on its own does not end the wait for a pending switch
+[ ok ] language: auto follows the language Hermes names in welcome
+[ ok ] language: auto is English when Hermes names none, or one this firmware lacks
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6216: r.app.model().lang == hg::i18n::Lang::En
+[FAIL] language: a chosen language ignores Hermes's, and auto picks it up when chosen later
+[ ok ] language: a later welcome with another language switches an auto device
+[ ok ] language: the agent can set auto through screen.language
+[ ok ] profiles: the names of cells side by side never touch, on the 2.06 and the round 1.75
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6318: r.app.model().face_row == 1
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6320: pixels_changed(before, r.fake.fb) > 100
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6326: d.app.model().face_row == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6327: d.app.model().mascot_row == -1
+[FAIL] profiles: the current profile's face is its icon in the grid; the default one keeps the mascot otherwise
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6335: r.app.model().face_row == 1
+[FAIL] profiles: after switching away from a profile with a face, its cell shows its initial again
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6354: r.app.model().face && r.app.model().face->hash == "a1"
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6355: pixels_changed(mascot, r.fake.fb) > 5000
+[FAIL] faces: a face replaces the mascot until a face without bits brings it back
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6379: r.app.model().face != nullptr
+[FAIL] faces: a malformed face shows the mascot
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6390: r.app.model().face && r.app.model().face->hash == "b2"
+[FAIL] faces: a late face or clear for the previous profile leaves this one's alone
+[ ok ] faces: an unpaired device shows the mascot and names no face
+[ ok ] faces: a board without the memory for a face offers none and ignores one
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6447: reconnect(R"("face":"a1",)") == std::string("a1")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6448: r.app.model().face && r.app.model().face->hash == "a1"
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6449: reconnect(R"("face":"b2",)") == std::string("a1")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6452: reconnect("") == std::string("a1")
+[FAIL] faces: a reconnect keeps the face only when the welcome names it
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6461: r.app.model().face != nullptr
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6465: r.app.model().face && r.app.model().face->hash == "b2"
+[FAIL] faces: another profile shows the mascot until its own face arrives
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6497: r.app.model().face != nullptr
+[FAIL] faces: a face made of the mascot's own bitmaps draws the mascot
+[ ok ] colour faces: a board with room offers its Ready face size and draws the face in colour
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6613: no_room.app.model().face && no_room.app.model().face->hash == "a1"
+[FAIL] colour faces: a board without room keeps one-colour faces
+[ ok ] colour faces: a bad start or a broken transfer leaves the mascot
+[ ok ] colour faces: a new start replaces a transfer, and nothing resumes one that was cut off
+[ ok ] colour faces: stream ids, sizes and anchors must be whole numbers in range
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6772: r.app.model().face && r.app.model().face->hash == "a1" && !r.app.model().face->rgb565
+[FAIL] colour faces: a switch mid-transfer shows the mascot, and a reconnect keeps a named face
+[ ok ] colour frames: a board with room for the bands offers frames; one with room for the still face only does not
+[ ok ] colour frames: face.start names the bands, and the device takes exactly their bytes
+[ ok ] colour frames: the device blinks a colour face that has a blink band, and never one without
+[ ok ] clock: off by default, a long rest keeps the Ready screen
+[ ok ] clock: the console checks clock and time_format, and both survive a restart
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6952: r.app.model().detail == std::string("Clock face")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6953: r.app.model().body == std::string("5 seconds\nThe clock starts once the gadget knows the time.")
+[FAIL] clock: it needs the time, and the settings body says so until then
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:6993: r.app.model().clock_date == std::string("SAT OCT 24")
+[FAIL] clock: after a rest it shows at 70% of the brightness setting
+[ ok ] clock: a tap ends it and records nothing; the name opens nothing; a hold talks; TALK records
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7124: r.app.screen() == hg::Screen::Ready
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7126: r.app.screen() == hg::Screen::Ready
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7084: r.app.screen() == hg::Screen::Clock
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7084: r.app.screen() == hg::Screen::Clock
+[FAIL] clock: it gives way to whatever needs the screen, and comes back after a new rest
+[ ok ] clock: rest counts from the end of the speech and of the reply text
+[ ok ] clock: the screen timeout dims and darkens it, and what wakes it comes back at the setting
+[ ok ] clock: a screen.brightness action on the clock keeps 70% of the new level
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7297: r.app.model().detail == std::string("Clock face")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7298: r.app.model().body == std::string("Off\nSelect to show a clock after a rest.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7304: r.fake.kv["clock"] == std::string("30")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7305: r.app.model().body == std::string("30 seconds\nA dim clock appears after this much rest.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7307: r.fake.kv["clock"] == std::string("60")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7309: r.fake.kv["clock"] == std::string("120")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7311: r.fake.kv["clock"] == std::string("300")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7312: r.app.model().body == std::string("300 seconds\nA dim clock appears after this much rest.")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7314: r.fake.kv["clock"] == std::string("0")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7315: r.app.model().body == std::string("Off\nSelect to show a clock after a rest.")
+[FAIL] clock: the settings item cycles Off, 30 s, 1 min, 2 min and 5 min
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7329: r.app.model().clock_date == std::string("SAT OCT 24")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7333: r.app.model().clock_date == std::string("SUN OCT 25")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7338: r.app.console("set language es") == std::string("@ok language")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7341: r.app.model().clock_date == std::string("DOM 25 OCT")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:7344: r.app.model().clock_date == std::string("SÁB 24 OCT")
+[FAIL] clock: the face's strings in 12- and 24-hour time and in Spanish
+[ ok ] tailnet: a board without it has no tailnet settings
+[ ok ] tailnet: off, a tailnet board connects as soon as the network is up
+[ ok ] tailnet: on, the device waits for the tunnel and says why
+[ ok ] connect: a connection isn't timed out as it opens when the clock moves on mid-tick
+[ ok ] tailnet: losing the tunnel ends the session until it is back
+[ ok ] tailnet: turning it on reconnects through the tunnel; off connects directly
+[ ok ] tailnet: the auth key is checked, kept secret and never logged
+[ ok ] tailnet: factory reset forgets the settings and the tailnet identity
+[ ok ] tailnet: factory reset says so when the tailnet identity can't be scheduled for erasing
+[ ok ] profile thumbnails: a touch board with room asks for the grid's largest icon and draws them
+[ ok ] profile thumbnails: kept by hash through reconnects; a new one replaces only its profile's
+[ ok ] profile thumbnails: a clear, a profile no longer offered and unpairing bring the initials back
+[ ok ] profile thumbnails: a malformed or interrupted one is ignored, and a colour face still arrives beside it
+[ ok ] profile thumbnails: with room only at 32 px, the last fallback is 32 px
+[ ok ] profile thumbnails: none without room, without colour faces or without a touchscreen
+[ ok ] screen: an open profile list or dashboard times out, closes in the dark and wakes to Ready
+[ ok ] screen: the PWR key turns the screen off over a list or a card, and wakes to Ready
+[ ok ] screen: in settings the PWR key is Back: the menu closes, the screen stays lit, the next press darkens it
+[ ok ] double press: TALK twice goes home, closes the dashboard and asks for the default profile
+[ ok ] double press: on the default profile it only goes home; slow presses each talk
+[ ok ] double press: in tap mode the second press throws the recording away instead of sending it
+[ ok ] double press: it stops a reply the first press talked over
+[ ok ] double press: touch, the settings menu, a question and double_home off keep TALK as it was
+[ ok ] double press: a press that only wakes the screen starts none
+[ ok ] wake talk: off by default, a press on a dark screen only wakes; on, it wakes and talks at once
+[ ok ] wake talk: a double press on a dark screen lights it and goes home to the default profile
+[ ok ] wake talk: touch, a question, the menu and no connection still only wake
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:8055: find_setting(r, "Double press home")
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:8056: r.app.model().body.rfind("On\n", 0) == 0
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/tests/test_app.cpp:8057: r.app.model().body.find("BOOT") != std::string::npos
+  FAIL /run/media/al/ARCHIVE/code/pusi/firmwares/CoPot
+<end of output>
+Test time =   9.11 sec
+----------------------------------------------------------
+Test Failed.
+"hg_core_tests" end time: Nov 29 15:07 MSK
+"hg_core_tests" time elapsed: 00:00:09
+----------------------------------------------------------
+
+2/6 Testing: hg_copots_tests
+2/6 Test: hg_copots_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_copots_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_copots_tests" start time: Nov 29 15:07 MSK
+Output:
+----------------------------------------------------------
+[ ok ] copots: a secure phone link brings the cube online without Wi-Fi or a server URL
+[ ok ] copots: the App's own close tears the BLE leg down; a reconnect comes back without Wi-Fi
+[ ok ] copots: the runtime SC gate admits only SC pairings and SC bonds
+[ ok ] copots: PTT shows its stopwatch only while held
+[ ok ] copots: press, nine frames, release -> CTRL START, six opus, CTRL STOP
+[ ok ] copots: a tap too short for an utterance -> START then ABORT, no audio
+[ ok ] copots: release twice sends one START/STOP pair, not two
+[ ok ] copots: a refused tail write means ABORT, never STOP
+[ ok ] copots: a STOP refused after the tail means ABORT, never a half-sent STOP
+[ ok ] copots: the link dropping mid-utterance cancels it
+[ ok ] copots: a generation change on the last chunk keeps STOP off the wire
+[ ok ] copots: STOP waits for the phone's confirmation of the tail
+[ ok ] copots: a tail the phone refused means ABORT, never STOP
+[ ok ] copots: a late tail confirmation of a dead generation keeps STOP off the wire
+[ ok ] copots gate: an unencrypted trusted link delivers no audio, no app access
+[ ok ] copots gate: an unauthed link delivers nothing, inbound audio drops
+[ ok ] copots gate: a stale epoch or a stranger's phoneId closes it
+[ ok ] copots gate: forget closes a working link
+[ ok ] copots: the phone's reply text lands in the bubble
+[ ok ] copots: audio.start, packets and audio.end play through the app
+[ ok ] copots: the bridge brings the App online without a Hermes handshake
+[ ok ] copots: stock Pots tts.state drives a whole App turn (turn.start, reply, audio, turn.end)
+[ ok ] copots: stock Pots stt chunks append into one transcript
+[ ok ] copots: neither an oversized nor an empty inbound packet reaches the App
+[ ok ] copots: framing puts [len LE16] in front of every TEXT/CTRL payload
+[ ok ] copots: hkdf matches RFC 5869 A.1 (the CoPhone schedule is this primitive)
+[ ok ] copots: x25519 matches RFC 7748 6.1 (vendored TweetNaCl ladder)
+[ ok ] copots: session auth keys and RESP/OK match the CoPhoneCrypto schedule
+[ ok ] copots: pairing derive, SAS and ACCEPT check match CoPhoneCrypto.kt
+[ ok ] copots: write_capacity is the whole-packet ATT budget checked before the write
+[ ok ] copots: framer slices [len LE16] payload into MTU-3 chunks in order
+[ ok ] copots: framer reassembles ordered chunks, resyncs on oversize
+[ ok ] copots: a short CANCEL on Ready asks Pots for the sessions list
+[ ok ] copots: the sessions reply fills the list; the cursor sends the snapshot's token
+[ ok ] copots: the history reply confirms the pick; PTT resumes and active refreshes
+[ ok ] copots: a long VOL+ from Ready sends one session_new and records nothing
+[ ok ] copots: two PTT turns and a reconnect never send session_new
+[ ok ] copots: a running turn is not interrupted by the list or a pick
+[ ok ] copots: a disconnect drops the snapshot; nothing selects from a stale list
+[ ok ] copots: while a pick is pending a new sessions reply does not reshuffle the list
+[ ok ] copots: a reopened list shows the old rows for viewing only until the fresh snapshot
+[ ok ] copots: a long VOL+ while a pick is pending ends the wait; PTT works without history
+[ ok ] copots: a hold that stops a turn never starts a new chat on the same hold
+[ ok ] copots: a history reply after the list was closed still confirms the pick
+[ ok ] phone pairing: the SAS shows on the screen with its leading zero, outside status and log
+[ ok ] phone pairing: closing the screen clears the code; a late SAS shows nothing
+[ ok ] phone pairing: the 120 s window expiring closes the screen and clears the code
+[ ok ] phone pairing: the port refusing the window keeps the screen closed
+[ ok ] phone pairing: the paired result closes the screen without a re-entry
+
+49 cases, 0 failed
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"hg_copots_tests" end time: Nov 29 15:07 MSK
+"hg_copots_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/6 Testing: hg_copots_codec_tests
+3/6 Test: hg_copots_codec_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_copots_codec_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_copots_codec_tests" start time: Nov 29 15:07 MSK
+Output:
+----------------------------------------------------------
+[ ok ] codec: the reference uplink config fits the 200-byte AUDIO slot
+[ ok ] codec: a whole packet decodes to its frame; truncation is repaired, not refused
+
+2 cases, 0 failed
+<end of output>
+Test time =   2.22 sec
+----------------------------------------------------------
+Test Passed.
+"hg_copots_codec_tests" end time: Nov 29 15:07 MSK
+"hg_copots_codec_tests" time elapsed: 00:00:02
+----------------------------------------------------------
+
+4/6 Testing: hg_cores3_board_tests
+4/6 Test: hg_cores3_board_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_cores3_board_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_cores3_board_tests" start time: Nov 29 15:07 MSK
+Output:
+----------------------------------------------------------
+[ ok ] CoreS3 uses the BSP's BGR order with its native landscape geometry
+
+1 cases, 0 failed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"hg_cores3_board_tests" end time: Nov 29 15:07 MSK
+"hg_cores3_board_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/6 Testing: hg_cjk_tests
+5/6 Test: hg_cjk_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_cjk_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_cjk_tests" start time: Nov 29 15:07 MSK
+Output:
+----------------------------------------------------------
+[ ok ] canvas: wide characters take two columns and wrap anywhere
+[ ok ] i18n: folding keeps the CJK the font draws; an emoji it lacks stays one column
+[ ok ] face: with the CJK font, a step of an expression's mark leaves nothing of the last step behind
+[ ok ] widget: with the CJK font a value is drawn whole on a small panel
+
+4 cases, 0 failed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"hg_cjk_tests" end time: Nov 29 15:07 MSK
+"hg_cjk_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/6 Testing: hg_tailtiny_tests
+6/6 Test: hg_tailtiny_tests
+Command: "/run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host/hg_tailtiny_tests"
+Directory: /run/media/al/ARCHIVE/code/pusi/firmwares/CoPots-bench-sessions/sdk/firmware/build/host
+"hg_tailtiny_tests" start time: Nov 29 15:07 MSK
+Output:
+----------------------------------------------------------
+[ ok ] tailtiny aead: wireguard-lwip's ChaCha20-Poly1305 matches RFC 8439 A.5
+[ ok ] tailtiny aead: the Noise wrapper puts Tailscale's counter big-endian into the RFC nonce
+[ ok ] tailtiny aead: the Noise wrapper matches an independent implementation across counters
+[ ok ] tailtiny aead: a changed byte, counter or short message is refused
+
+4 cases, 0 failed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"hg_tailtiny_tests" end time: Nov 29 15:07 MSK
+"hg_tailtiny_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Nov 29 15:07 MSK
