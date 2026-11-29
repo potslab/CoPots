@@ -275,11 +275,10 @@ void add_copots_actions(hg::App& app) {
       "Open the 120 s CoPhone pairing window; the six-digit SAS appears on the cube's screen, type it on the phone.";
   pair.params.set("type", "object").set("properties", hg::json::Value::object());
   pair.handler = [&app](const hg::json::Value&, hg::json::Value& result, std::string& error) {
-    if (!g_cophone.start_pairing()) {
-      error = "copots is off (set copots on first)";
+    if (!app.start_phone_pairing()) {
+      error = "could not open the pairing screen";
       return false;
     }
-    app.start_phone_pairing();  // the screen carries the code (a prompt or OTA on top delays it; the code reopens it)
     result.set("started", true);
     return true;
   };
@@ -731,6 +730,7 @@ extern "C" void app_main(void) {
   }
   profile.extra_settings.push_back("timezone");  // the port keeps its own time
 #if HG_COPOTS_TARGET
+  profile.ble_only = true;
   profile.extra_settings.push_back("copots");  // the CoPots voice toggle, off by default
 #endif
   profile.motion_sensor = imu;
@@ -866,7 +866,13 @@ extern "C" void app_main(void) {
   // CoPhone pairing window and lives on it: an open window answers true
   // without a reset (a re-open would reset sas_shown_ and the phone's ACCEPT
   // would be refused); closing the screen cancels the window with it.
-  app.on_phone_pair = [] { return g_cophone.pairing_active() || g_cophone.start_pairing(); };
+  app.on_phone_pair = [] {
+    if (g_cophone.pairing_active()) return true;
+    const auto setting = g_storage.get("copots");
+    if ((!setting || *setting != "on") && !g_storage.set("copots", "on")) return false;
+    g_cophone.apply_setting(true);  // selecting pairing is the explicit opt-in
+    return g_cophone.start_pairing();
+  };
   app.on_phone_pair_close = [] { g_cophone.cancel_pairing(); };
 #endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
