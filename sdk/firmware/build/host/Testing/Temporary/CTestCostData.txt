@@ -1,8 +1,0 @@
-hg_core_tests 0 0
-hg_copots_tests 1 0.0181971
-hg_copots_codec_tests 1 2.21669
-hg_cores3_board_tests 1 0.00304329
-hg_cjk_tests 1 0.00355301
-hg_tailtiny_tests 1 0.00231008
----
-hg_core_tests

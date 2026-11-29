@@ -1,1 +1,0 @@
-/usr/sbin/c++ -fPIC -O3 -DNDEBUG -shared -Wl,--dependency-file=CMakeFiles/hgsim.dir/link.d -Wl,-soname,libhgsim.so -o libhgsim.so CMakeFiles/hgsim.dir/sim/src/hgsim.cpp.o  core/libhg_core.a
