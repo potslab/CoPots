@@ -79,3 +79,21 @@ pio run -e xiaozhi-cube-154 -t upload  # прошивка
 `docs/copots/ble-acceptance.md`: SHA прошивки и приложения, хеш `firmware.bin`, вывод
 `hg_copots_tests`, версия Android, время/размеры сегментов, итог каждого сценария, ограничения.
 Коды привязки, ключи и записи разговоров в отчёт не попадают.
+
+## 7. Заметки по сборке (проверено 2026-11-29)
+
+Три вещи, на которых легко потерять полчаса и решить, что «сломался код»:
+
+- **Gradle build cache на `/run/media/al/ARCHIVE`.** `:composeApp:desktopTest` может упасть на
+  `compileKotlinDesktop` с `Failed to store cache entry … Could not get file mode for …/*.class`.
+  Это упаковка кэша, а не компиляция: тот же код собирается и проходит. Для приёмочного прогона
+  гонять с `--no-build-cache` (и `--rerun-tasks`, если нужен именно свежий результат).
+- **`hg_core_tests` при `-j 8`.** Линковка/компиляция тяжёлых тестовых файлов выедает память, make
+  убивает cc1plus (`Killed`), сборка падает с `Error 2` без сообщения компилятора. Собирать `-j 2`.
+- **Полный `hg_core_tests` красный не из-за CoPots.** Прогон доходит примерно до 205 ok и падает в
+  `test_app.cpp` (наследованный settings-list сбой, о нём же комментарий в `sdk/firmware/CMakeLists.txt`
+  с самого снапшота D2–D3), дальше SIGABRT. Приёмка CoPots идёт отдельной целью `hg_copots_tests`
+  (53 кейса) — она зелёная.
+
+Артефакт прошивки: `sdk/firmware/esp32/.pio/build/xiaozhi-cube-154/firmware.bin`,
+sha256 `893cba7e1e71ba3099570a41c5453b0c04127aa4ecc153b837df88ab34db79e9` (e7f7643).
