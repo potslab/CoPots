@@ -669,31 +669,49 @@ TEST("copots: the bridge brings the App online without a Hermes handshake") {
   for (const MockLink::Write& w : r.link.writes) CHECK(std::strcmp(w.what, "TEXT") != 0);
 }
 
-TEST("copots: stock Pots tts.state opens the reply stream and sentence_start does not close it") {
+TEST("copots: stock Pots tts.state drives a whole App turn (turn.start, reply, audio, turn.end)") {
   // The phone's exact messages (CoPhoneDialog.kt sendTts*):
   // {"type":"tts","state":"start"} … {"type":"tts","state":"sentence_start",
   // "text":" …"} per sentence … {"type":"tts","state":"stop"}.
+  // The App leaves "Sending..." only on turn.start and draws the answer only
+  // from reply/reply.delta: both must be synthesized here, or the cube stays
+  // on the sending screen while the phone already shows the answer.
   Rig r;
   r.secure();
   r.link_up();
   r.app_text.clear();
   r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
-  CHECK_EQ(r.app_text.size(), size_t(1));
-  CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
-  CHECK(r.app_text.back().find("\"format\":\"opus\"") != std::string::npos);
+  CHECK_EQ(r.app_text.size(), size_t(2));
+  CHECK(r.app_text[0].find("\"turn.start\"") != std::string::npos);
+  CHECK(r.app_text[0].find("\"turn\":\"1\"") != std::string::npos);
+  CHECK(r.app_text[1].find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text[1].find("\"format\":\"opus\"") != std::string::npos);
   const uint8_t packet[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(1));  // the stream is open: the packet lands
-  const size_t before = r.app_text.size();
   r.bridge.on_link_text(R"({"type":"tts","state":"sentence_start","text":" Привет"})");
-  CHECK_EQ(r.app_text.size(), before);  // no App route: the stream stays open
+  CHECK_EQ(r.app_text.size(), size_t(3));
+  CHECK(r.app_text.back().find("\"reply.delta\"") != std::string::npos);
+  CHECK(r.app_text.back().find("Привет") != std::string::npos);
+  // A second sentence extends the same accumulated reply.
+  r.bridge.on_link_text(R"({"type":"tts","state":"sentence_start","text":", друг"})");
+  CHECK_EQ(r.app_text.size(), size_t(4));
+  CHECK(r.app_text.back().find("Привет, друг") != std::string::npos);
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(2));
   r.bridge.on_link_text(R"({"type":"tts","state":"stop"})");
-  CHECK_EQ(r.app_text.size(), before + 1);
-  CHECK(r.app_text.back().find("\"audio.end\"") != std::string::npos);
+  CHECK_EQ(r.app_text.size(), size_t(7));  // audio.end, reply (final), turn.end
+  CHECK(r.app_text[4].find("\"audio.end\"") != std::string::npos);
+  CHECK(r.app_text[5].find("\"reply\"") != std::string::npos);
+  CHECK(r.app_text[5].find("Привет, друг") != std::string::npos);
+  CHECK(r.app_text[6].find("\"turn.end\"") != std::string::npos);
+  CHECK(r.app_text[6].find("\"turn\":\"1\"") != std::string::npos);
   r.bridge.on_link_audio(packet, sizeof(packet));
   CHECK_EQ(r.app_audio_frames, size_t(2));  // the stream closed: no packet after stop
+  // The next turn is numbered on: the App matches turn.end against its own id.
+  r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
+  CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text[r.app_text.size() - 2].find("\"turn\":\"2\"") != std::string::npos);
 }
 
 TEST("copots: stock Pots stt chunks append into one transcript") {

@@ -310,6 +310,11 @@ class PttBridge final : public Transport {
   bool rx_seen_ = false;       // phone traffic since the last keepalive stamp
   uint32_t last_rx_ms_ = 0;    // the poll clock of that stamp
   std::string stt_acc_;        // the appended chunks of the phone's live transcript
+  // The turn the phone's TTS is speaking: stock Pots sends no turn id, so the
+  // bridge numbers turns itself and the App matches turn.end against it.
+  uint32_t turn_seq_ = 0;
+  std::string turn_id_;
+  std::string reply_acc_;      // the reply chunks accumulated from sentence_start
 };
 
 }  // namespace hg::copots

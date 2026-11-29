@@ -427,6 +427,15 @@ void PttBridge::on_link_text(std::string_view payload) {
     // the wire carries "state" (verified against apps/pots 38711d01).
     const std::string_view state = v["state"].as_string();
     if (state == "start") {
+      // A turn opens here. The App leaves its Thinking state ("Sending...")
+      // only on turn.start, and it matches turn.end against that id; stock
+      // Pots has no turn id, so the bridge numbers the turns itself.
+      turn_id_ = std::to_string(++turn_seq_);
+      reply_acc_.clear();
+      Value t = Value::object();
+      t.set("type", "turn.start");
+      t.set("turn", turn_id_);
+      on_text(t.dump());
       // The reply stream opens: the App's audio.start with a stream id of ours.
       in_stream_ = next_in_stream_;
       if (++next_in_stream_ > 250) next_in_stream_ = 1;
@@ -439,6 +448,18 @@ void PttBridge::on_link_text(std::string_view payload) {
       on_text(s.dump());
       return;
     }
+    if (state == "sentence_start") {
+      // The reply TEXT itself: stock Pots streams it as ≤60-byte chunks in
+      // sentence_start. The App draws reply.delta (whole text each time), so
+      // the bridge accumulates. Without this the answer never reached the
+      // cube's screen: it sat on "Sending..." while the phone showed it.
+      reply_acc_.append(v["text"].as_string());
+      Value r = Value::object();
+      r.set("type", "reply.delta");
+      r.set("text", reply_acc_);
+      on_text(r.dump());
+      return;
+    }
     if (state == "stop") {
       if (in_stream_ >= 0) {
         Value e = Value::object();
@@ -447,9 +468,23 @@ void PttBridge::on_link_text(std::string_view payload) {
         on_text(e.dump());
         in_stream_ = -1;
       }
+      if (!reply_acc_.empty()) {
+        Value f = Value::object();
+        f.set("type", "reply");
+        f.set("text", reply_acc_);
+        on_text(f.dump());
+      }
+      if (!turn_id_.empty()) {
+        Value d = Value::object();
+        d.set("type", "turn.end");
+        d.set("turn", turn_id_);
+        d.set("outcome", "ok");
+        on_text(d.dump());
+        turn_id_.clear();
+      }
       return;
     }
-    return;  // sentence_start carries the bubble text: no App route, the stream stays open
+    return;
   }
   // audio.start/audio.end from the phone's own CoPots mode rides the App's
   // wire verbatim; the bridge tracks the stream id for the binary framing.
