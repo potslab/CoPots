@@ -2,6 +2,7 @@
 set(HG_CORE_SOURCES
     src/app.cpp
     src/copots.cpp
+    src/copots_ambient.cpp
     src/app_settings.cpp
     src/app_camera.cpp
     src/app_power.cpp

@@ -986,6 +986,17 @@ void Ui::draw_header(Canvas& c, const UiModel& m) {
     }
   }
   c.text(tx, cy - (font::kGlyphHeight * hs) / 2, fit(m.headline, head_cols), hs, kText);
+  // The ambient recorder's dot (plan §A1): on the header's right edge, beside
+  // the clock when there is one, on every screen — the owner's proof that the
+  // session is on. Green while it records, dim while a dialog owns the mic.
+  if (m.ambient) {
+    const int dot = std::max(2, 2 * s);
+    int x = info_.width - 4 * s - dot;
+    if (!m.clock_time.empty() && m.screen != Screen::Dashboard) {
+      x -= Canvas::text_width(m.clock_time, hs) + 4 * s;
+    }
+    c.fill_circle(x, cy, dot, m.ambient == 1 ? kGreen : kDim);
+  }
   c.fill_rect(4 * s, y0 + hh - 1, info_.width - 8 * s, 1, kFaint);
 }
 

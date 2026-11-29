@@ -109,6 +109,10 @@ struct UiModel {
   int scroll = -1;       // first visible body line; -1 pins to the end
   uint8_t level = 0;     // microphone level 0..100
   bool speaking = false;
+  // CoPots ambient capture (plan §A1): 0 off, 1 recording, 2 paused by a dialog.
+  // Drawn as a dot in the header on every screen, so the indicator cannot be
+  // lost behind a local menu or a theme change.
+  uint8_t ambient = 0;
   bool color_test = false;
   bool settings_hold = true;  // round panels draw the settings target only while holding it works
   // Battery level, in the top bar (round panels: centred at the top edge, above

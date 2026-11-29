@@ -209,7 +209,8 @@ const App::Route App::kRoutes[] = {
     {"action", &App::h_action},           {"ping", &App::h_ping},
     {"notice", &App::h_notice},           {"error", &App::h_error},
     {"transcript", &App::h_transcript},   {"prompt", &App::h_prompt},
-    {"prompt.close", &App::h_prompt_close}, {"ota.offer", &App::h_ota_offer},
+    {"prompt.close", &App::h_prompt_close}, {"ambient", &App::h_ambient},
+    {"ota.offer", &App::h_ota_offer},
     {"choice", &App::h_choice},           {"choice.close", &App::h_choice_close},
     {"interpret", &App::h_interpret},
     {"ota.begin", &App::h_ota_begin},     {"ota.end", &App::h_ota_end},
@@ -591,7 +592,7 @@ void App::drop_session(std::string_view reason) {
   } else {
     if (rec_on_) discard_recording();
   if (mode_ == Mode::Listening) {
-    if (hal_.mic) hal_.mic->stop();
+    mic_release();
     // A recording the loss cut short is the last recording diag reports; the part frame
     // still being built never went, so it counts as lost.
     if (!mic_pending_.empty()) ++mic_unsent_;
@@ -1690,6 +1691,38 @@ void App::h_prompt_close(const json::Value& m) {
   if (id.empty() || id == prompt_id_) clear_prompt();
 }
 
+// The owner's ambient session, switched from Pots (plan §A1). The device is the
+// one that records and bounds; Pots only says whether the session is on, so a
+// cube that rebooted comes back Off instead of quietly recording again.
+void App::h_ambient(const json::Value& m) {
+  if (interpret_) return;  // a gadget in other hands records nothing for its owner
+  set_ambient(m["on"].as_bool());
+}
+
+void App::set_ambient(bool on) {
+  if (on == ambient_on()) return;
+  if (on) {
+    ambient_.enable(now());
+    // The microphone is opened here only when nothing else holds it; PTT opens
+    // it itself and the recorder simply waits for its turn.
+    if (mode_ == Mode::Idle && hal_.mic && hal_.mic->start(profile_.mic_rate)) ambient_mic_ = true;
+  } else {
+    ambient_.disable();
+    // The microphone goes unless a recording is using it right now; a turn in
+    // flight gives it back when it ends.
+    if (ambient_mic_ && mode_ != Mode::Listening && hal_.mic) hal_.mic->stop();
+    ambient_mic_ = false;
+  }
+  update_model();
+}
+
+void App::mic_release() {
+  // One microphone, two owners: PTT lets go of it only when the ambient session
+  // is not the one holding it open (plan §A1: no simultaneous recorders).
+  if (ambient_mic_ && ambient_.mode() != copots::AmbientMode::Off) return;
+  if (hal_.mic) hal_.mic->stop();
+}
+
 bool App::prompt_showing() const {
   return (!prompt_id_.empty() || !choice_id_.empty()) && mode_ != Mode::Listening;
 }
@@ -2161,7 +2194,9 @@ void App::start_listening(bool hands_free) {
   stop_playback();
   dismiss_overlay();
   if (alarm_) dismiss_alarm();
-  if (!hal_.mic || !hal_.mic->start(profile_.mic_rate)) {
+  // The ambient session may already have the microphone open: starting it a
+  // second time is the port's error, not a new recording.
+  if (!ambient_mic_ && (!hal_.mic || !hal_.mic->start(profile_.mic_rate))) {
     set_hint_flash(tr(i18n::Msg::MicUnavailable));
     return;
   }
@@ -2213,7 +2248,7 @@ void App::send_mic_frame() {
 
 void App::finish_listening() {
   talk_key_armed_ = false;  // a recording on its way to Hermes is not one a second press can take back
-  if (hal_.mic) hal_.mic->stop();
+  mic_release();
   if (rec_on_) {
     // audio.end goes once the link has taken all of the recording (pump_recording).
     rec_done_ = true;
@@ -2269,7 +2304,7 @@ void App::end_held_recording() {
 }
 
 void App::cancel_listening(std::string_view why) {
-  if (hal_.mic) hal_.mic->stop();
+  mic_release();
   discard_recording();
   json::Value c = proto::message("audio.cancel");
   c.set("id", request_id_).set("stream", mic_stream_).set("reason", why);
@@ -2426,6 +2461,14 @@ void App::cancel_turn() {
 }
 
 void App::on_mic_samples(const int16_t* samples, size_t count) {
+  // Ambient capture reads the same codec input as PTT, with its own speech
+  // detector, and only while the owner's session is listening: during a dialog
+  // the recorder is paused, so not one background frame is kept.
+  if (ambient_.mode() == copots::AmbientMode::Listening && count > 0) {
+    const bool speech = rms(samples, count) >= profile_.vad_min_rms;
+    ambient_.on_speech(speech, now());
+    ambient_.feed(samples, count, now());
+  }
   if (hardware_check_ == HardwareCheck::Microphone) {
     level_ = level_percent(rms(samples, count));
     update_model();
@@ -2878,6 +2921,23 @@ void App::h_ota_abort(const json::Value&) {
 
 void App::tick() {
   const uint32_t t = now();
+  // Ambient capture (plan §A1): PTT, the agent's turn and the spoken reply own
+  // the microphone, so the recorder is paused for their whole duration (no
+  // background frames at all) and resumes once the dialog is idle again.
+  if (ambient_on()) {
+    if (mode_ == Mode::Idle) {
+      if (ambient_.mode() == copots::AmbientMode::Paused) ambient_.resume(t);
+      // The session keeps its own microphone: opened here when the dialog let
+      // go of it (or when the mode was turned on during a turn).
+      if (!ambient_mic_ && hal_.mic && hal_.mic->start(profile_.mic_rate)) {
+        ambient_mic_ = true;
+        update_model();
+      }
+    } else if (ambient_.mode() == copots::AmbientMode::Listening) {
+      ambient_.pause();
+      update_model();
+    }
+  }
   power_tick();
   motion_tick();
   clock_tick();
@@ -2947,7 +3007,7 @@ void App::tick() {
       // No longer paired: Hermes won't take it.
       log(LogLevel::Warn, "dropped a held recording: the device isn't paired");
       ++rec_stats_.dropped;
-      if (mode_ == Mode::Listening && hal_.mic) hal_.mic->stop();
+      if (mode_ == Mode::Listening) mic_release();
       discard_recording();
       mode_ = Mode::Idle;
       update_model();
@@ -3069,6 +3129,9 @@ void App::update_model() {
   if (mode_ != Mode::Responding) reply_shown_ = false;
   m.title = name_;
   m.lang = lang_;
+  m.ambient = ambient_.mode() == copots::AmbientMode::Off ? 0
+              : ambient_.mode() == copots::AmbientMode::Listening ? 1
+                                                                  : 2;
   m.code.clear();
   m.clock_time.clear();
   m.clock_date.clear();

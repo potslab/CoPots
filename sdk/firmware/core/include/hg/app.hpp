@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hg/copots_ambient.hpp"
 #include "hg/crypto.hpp"
 #include "hg/frame_stats.hpp"
 #include "hg/hal.hpp"
@@ -372,6 +373,15 @@ class App {
   // only then.
   bool clock_enabled() const { return clock_after_ms_ > 0; }
   std::string status_json() const;
+
+  // CoPots ambient capture (plan §A1). Off at every boot: the owner turns it on
+  // for this session from Pots, the header shows a dot while it records, and PTT
+  // or a spoken reply pauses it. The device keeps no archive: turning it off
+  // drops everything unprocessed.
+  void set_ambient(bool on);
+  bool ambient_on() const { return ambient_.mode() != copots::AmbientMode::Off; }
+  // Segments waiting for the phone (0 when nothing was said).
+  size_t ambient_pending() const { return ambient_.pending(); }
   // The Potsy mascot port (core/src/potsy, docs/potsy-port-spec.md): when on,
   // the hero band draws Potsy instead of the built-in mascot. Off by default —
   // the host tests' models stay deterministic; the port enables it (main.cpp).
@@ -413,6 +423,7 @@ class App {
   void h_error(const json::Value& m);
   void h_prompt(const json::Value& m);
   void h_prompt_close(const json::Value& m);
+  void h_ambient(const json::Value& m);
   void h_choice(const json::Value& m);
   void h_choice_close(const json::Value& m);
   void h_interpret(const json::Value& m);
@@ -504,6 +515,8 @@ class App {
   void pump_recording();
   void resend_recording();
   void discard_recording();
+  // Releases the microphone unless the ambient session (plan §A1) keeps it open.
+  void mic_release();
   void cancel_upload(std::string_view why);
   // The user's latest recording hasn't all reached Hermes: recording, or ended and uploading.
   // Anything Hermes sends for a turn now belongs to an earlier one and must not end this one.
@@ -884,6 +897,11 @@ class App {
   uint32_t page_at_ = 0;  // when long text turns its next page
   uint8_t level_ = 0;
   Vad vad_;
+  // Ambient capture (plan §A1): the owner's opt-in session, its bounded ring and
+  // the one microphone it shares with PTT. `ambient_mic_` says the App opened
+  // the microphone for ambient, so PTT's stop does not take it away.
+  copots::AmbientCapture ambient_;
+  bool ambient_mic_ = false;
   std::vector<uint8_t> frame_buf_;
   std::vector<int16_t> pcm_buf_;
   int in_stream_ = -1;

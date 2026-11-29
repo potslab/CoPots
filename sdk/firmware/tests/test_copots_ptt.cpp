@@ -166,7 +166,7 @@ struct Rig {
     return p;
   }
 
-  Rig() {
+  explicit Rig(bool network = true) {
     hal.kv["language"] = "en";  // the tests read the wire, not the (Russian) screen text
     h.system = &hal;
     h.transport = &bridge;  // the App talks through the bridge
@@ -185,9 +185,14 @@ struct Rig {
       app->on_transport_binary(d, n);
     };
     bridge.on_closed = [this](std::string_view r) { app->on_transport_closed(r); };
-    app.emplace(h, profile());
+    auto p = profile();
+    if (!network) {
+      p.default_server_url.clear();
+      p.ble_only = true;
+    }
+    app.emplace(h, p);
     app->begin();
-    app->on_network(true, "wifi");
+    if (network) app->on_network(true, "wifi");
     advance(1000);
   }
 
@@ -222,6 +227,37 @@ struct Rig {
 };
 
 // --- D3: the PTT order ---------------------------------------------------------
+
+TEST("copots: a secure phone link brings the cube online without Wi-Fi or a server URL") {
+  Rig r(false);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  r.bridge.on_link_closed();
+  CHECK(r.app->screen() == hg::Screen::Offline);
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+}
+
+TEST("copots: PTT shows its stopwatch only while held") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  CHECK(r.app->screen() == hg::Screen::Ready);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  r.press(true);
+  CHECK(r.hal.mic_on);
+  CHECK_EQ(r.app->model().recording_seconds, 0);
+  for (int i = 0; i < 30; ++i) r.mic(1000);
+  CHECK_EQ(r.app->model().recording_seconds, 1);
+  r.press(false);
+  CHECK(!r.hal.mic_on);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  r.advance(300);
+  CHECK_EQ(r.app->model().recording_seconds, -1);
+  CHECK(r.link.ctrl_order() == (std::vector<uint8_t>{hg::copots::kListenStart, hg::copots::kListenStop}));
+}
 
 TEST("copots: press, nine frames, release -> CTRL START, six opus, CTRL STOP") {
   Rig r;
@@ -889,6 +925,191 @@ TEST("copots: framer reassembles ordered chunks, resyncs on oversize") {
   too_big[0] = uint8_t((hg::copots::Framer::kTextCap + 1) & 0xff);
   too_big[1] = uint8_t((hg::copots::Framer::kTextCap + 1) >> 8);
   CHECK(!fr_small.feed(too_big.data(), too_big.size(), frame));
+}
+
+// --- D4: the phone's MCP confirmation on the cube ------------------------------
+//
+// The Pots agent asks its owner to allow an mcp_* action through McpGate, and
+// CoPhoneDialog relays that request over the same TEXT channel as the App's
+// own question frame (the phone speaks the App's wire in CoPots mode,
+// docs/copots/copots-contract-proposal.md §6). The cube's stock question screen
+// — TALK for yes, CANCEL for no — is therefore the confirmation UI, and the
+// answer rides back to the phone verbatim, where the relay applies it to the
+// request id the gate still holds. These tests prove that whole path over the
+// bridge; the bridge itself needs no new message type for it.
+
+namespace {
+// The last TEXT payload the bridge wrote to the phone, parsed.
+std::optional<Value> last_text_value(const MockLink& link) {
+  for (auto it = link.writes.rbegin(); it != link.writes.rend(); ++it) {
+    if (std::strcmp(it->what, "TEXT") != 0) continue;
+    Value v;
+    const std::string raw(it->bytes.begin(), it->bytes.end());
+    if (!hg::json::parse(raw, v)) return std::nullopt;
+    return v;
+  }
+  return std::nullopt;
+}
+}  // namespace
+
+TEST("copots: an MCP confirmation is the stock question screen, and TALK answers yes") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.advance(200);
+  r.bridge.on_link_text(
+      R"({"type":"prompt","id":"c1","title":"Добавить сервер","text":"MCP-сервер «notes» — https://x","ttl_s":120})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  CHECK_EQ(r.app->model().headline, std::string("Добавить сервер"));
+  CHECK_EQ(r.app->model().detail, std::string("MCP-сервер «notes» — https://x"));
+  CHECK(!r.app->model().yes.empty());  // the two buttons the question is answered with
+  CHECK(!r.app->model().no.empty());
+  r.advance(700);  // past the press-arm guard
+  r.press(true);
+  const auto reply = last_text_value(r.link);
+  CHECK(reply.has_value());
+  if (reply) {
+    CHECK_EQ((*reply)["type"].as_string(), std::string("prompt.reply"));
+    CHECK_EQ((*reply)["id"].as_string(), std::string("c1"));
+    CHECK_EQ((*reply)["answer"].as_string(), std::string("yes"));
+  }
+  CHECK(!r.hal.mic_on);               // answering is not recording
+  CHECK(r.link.ctrl_order().empty());  // and no LISTEN_START goes to the phone
+  r.press(false);
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+}
+
+TEST("copots: CANCEL answers no to the confirmation") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"prompt","id":"c2","title":"Удалить сервер","text":"Удалить «notes»?"})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  r.advance(700);
+  r.app->on_button(hg::Button::Cancel, true);
+  r.advance(120);
+  r.app->on_button(hg::Button::Cancel, false);
+  const auto reply = last_text_value(r.link);
+  CHECK(reply.has_value());
+  if (reply) {
+    CHECK_EQ((*reply)["type"].as_string(), std::string("prompt.reply"));
+    CHECK_EQ((*reply)["id"].as_string(), std::string("c2"));
+    CHECK_EQ((*reply)["answer"].as_string(), std::string("no"));
+  }
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+}
+
+TEST("copots: a confirmation is withdrawn by id and expires on its ttl") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"prompt","id":"c3","title":"MCP-сервер","text":"Включить «notes»?"})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  // A close for another id must not take the live question away.
+  r.bridge.on_link_text(R"({"type":"prompt.close","id":"other"})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  r.bridge.on_link_text(R"({"type":"prompt.close","id":"c3"})");
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+
+  r.bridge.on_link_text(R"({"type":"prompt","id":"c4","title":"MCP-сервер","text":"Включить «notes»?","ttl_s":5})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  r.advance(5100);
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+  // Expiry is silent on purpose: the phone's gate times out on its own.
+  const auto after = last_text_value(r.link);
+  CHECK(!after.has_value() || (*after)["type"].as_string() != "prompt.reply");
+}
+
+TEST("copots: an insecure link never shows a confirmation") {
+  Rig r;
+  r.link_up();  // no gate: not bonded/authed
+  r.bridge.on_link_text(R"({"type":"prompt","id":"c5","title":"Добавить сервер","text":"MCP-сервер «notes»"})");
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+}
+
+TEST("copots: a dropped link takes the confirmation down with it") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"prompt","id":"c6","title":"Добавить сервер","text":"MCP-сервер «notes»"})");
+  CHECK(r.app->screen() == hg::Screen::Prompt);
+  r.bridge.on_link_closed();
+  CHECK(r.app->screen() != hg::Screen::Prompt);
+  // Pressing the button of a question that is gone sends nothing.
+  r.advance(700);
+  r.press(true);
+  CHECK(!last_text_value(r.link).has_value());
+  r.press(false);
+}
+
+// --- A1: ambient capture on the cube -------------------------------------------
+//
+// The owner turns the session on from Pots; the cube records with the same codec
+// input PTT uses, keeps segments in a bounded RAM ring and shows a dot in the
+// header while it listens. Off at every boot, and a dialog always wins the
+// microphone: not one background frame is kept while PTT or the reply runs.
+
+TEST("ambient: cold boot is off, and the owner's frame opens the session") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.advance(200);
+  CHECK_EQ(static_cast<int>(r.app->model().ambient), 0);
+  CHECK(!r.hal.mic_on);  // nothing records before the owner says so
+  r.bridge.on_link_text(R"({"type":"ambient","on":true})");
+  CHECK_EQ(static_cast<int>(r.app->model().ambient), 1);
+  CHECK(r.hal.mic_on);  // the session opened the microphone itself
+}
+
+TEST("ambient: a quiet room records nothing, one phrase becomes one segment") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"ambient","on":true})");
+  r.advance(200);
+  for (int i = 0; i < 40; ++i) r.mic(0);  // silence: no segment, no id spent
+  CHECK_EQ(r.app->ambient_pending(), static_cast<size_t>(0));
+  for (int i = 0; i < 10; ++i) r.mic(3000);  // 400 ms of speech
+  for (int i = 0; i < 25; ++i) r.mic(0);     // 1 s of silence closes it
+  CHECK_EQ(r.app->ambient_pending(), static_cast<size_t>(1));
+}
+
+TEST("ambient: PTT pauses the recorder and keeps no background frame") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"ambient","on":true})");
+  r.advance(200);
+  r.press(true);
+  r.advance(20);                                          // the next tick pauses the recorder
+  CHECK_EQ(static_cast<int>(r.app->model().ambient), 2);  // paused: the dialog owns the mic
+  for (int i = 0; i < 20; ++i) r.mic(3000);               // the utterance, not an ambient segment
+  r.press(false);
+  r.advance(300);
+  CHECK_EQ(r.app->ambient_pending(), static_cast<size_t>(0));
+}
+
+TEST("ambient: turning it off drops the ring and closes the microphone") {
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.bridge.on_link_text(R"({"type":"ambient","on":true})");
+  r.advance(200);
+  for (int i = 0; i < 10; ++i) r.mic(3000);
+  for (int i = 0; i < 25; ++i) r.mic(0);
+  CHECK_EQ(r.app->ambient_pending(), static_cast<size_t>(1));
+  r.bridge.on_link_text(R"({"type":"ambient","on":false})");
+  CHECK_EQ(r.app->ambient_pending(), static_cast<size_t>(0));  // no hidden archive
+  CHECK(!r.hal.mic_on);
+  CHECK_EQ(static_cast<int>(r.app->model().ambient), 0);
+}
+
+TEST("ambient: an insecure link cannot turn the session on") {
+  Rig r;
+  r.link_up(false);  // not bonded/authed: the gate holds inbound TEXT too
+  r.bridge.on_link_text(R"({"type":"ambient","on":true})");
+  CHECK_EQ(static_cast<int>(r.app->model().ambient), 0);
+  CHECK(!r.hal.mic_on);
 }
 
 }  // namespace
