@@ -22,6 +22,8 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "opus.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 #include "store/config/ble_store_config.h"
 
 // The host-side bond store hook, defined in NimBLE's store config (port_ble.cpp
@@ -211,6 +213,7 @@ int gap_event_cb(ble_gap_event* ev, void*) {
                  ev->passkey.params.action);
         return 0;
       }
+      ESP_LOGI(TAG, "numeric comparison: auto-accepted (the app-level SAS is the human check)");
 
       ble_sm_io io{};
       io.action = BLE_SM_IOACT_NUMCMP;
@@ -378,6 +381,7 @@ bool CoPhoneLink::start_pairing() {
   pairing_ = true;
   pairing_until_ms_ = now_ms() + kPairWindowMs;
   sas_shown_ = false;
+  auth_fails_ = 0;  // a fresh window starts the mismatch count over
   ESP_LOGI(TAG, "pairing window open (120 s)");
   return true;
 }
@@ -436,6 +440,9 @@ void CoPhoneLink::start_nimble() {
   }
   ble_hs_cfg.sync_cb = host_sync_cb;
   ble_hs_cfg.reset_cb = host_reset_cb;
+  // A full bond store forgets the oldest phone instead of refusing the new
+  // pairing (same policy as the phone-link port).
+  ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
   // SMP (capabilities.md решение 1): bonded, MITM-protected, LE Secure
   // Connections preferred. The gate's `encrypted` additionally demands
   // sec_state.authenticated on ENC_CHANGE, so a Just Works downgrade can
@@ -446,19 +453,29 @@ void CoPhoneLink::start_nimble() {
   // config can't cover, the runtime SC gate finishes: bond-restore
   // (ENC_RESTORE:1326 checks no SC) is decided by hg::copots::ScGate in
   // ENC_CHANGE, from the pairing evidence and the bond record's SC flag.
-  // IO capability: the stock peer is an Android phone (DisplayYesNo). With
-  // DISPLAY_ONLY the MITM-required pairing would land on Just Works —
-  // unauthenticated, and the gate could never open. DISPLAY_YESNO keeps LE
-  // Secure Connections numeric comparison available (the PASSKEY_ACTION
-  // event below auto-accepts it); the on-screen human check stays the
+  // IO capability decides the SC association model (Core 5.4 Vol 3 H 2.3.5.1)
+  // and it must match what Android reports: the phone is KeyboardDisplay, so
+  // DISPLAY_YESNO made the stack pick Passkey Entry with the responder
+  // (phone) displaying and this initiator typing — a cube has no keyboard,
+  // pairing stalled and every connect re-prompted. KEYBOARD_DISPLAY ↔
+  // KeyboardDisplay lands on Numeric Comparison instead, which the
+  // PASSKEY_ACTION handler below accepts; the human check stays the
   // app-level SAS code (the reference mechanism, the cube prints it during
   // pairing) — the link is still authenticated SC, no downgrade.
-  ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_YESNO;
+  ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_DISPLAY;
   ble_hs_cfg.sm_bonding = 1;
   ble_hs_cfg.sm_mitm = 1;
   ble_hs_cfg.sm_sc = 1;
   ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
   ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  // GAP/GATT server, for one reason: the cube is the GAP central, so Android
+  // never sees it advertising and has no name to show — its pairing prompt
+  // reads Device Name (0x2A00) over the existing ATT bearer and, without a
+  // server here, times out and shows "(null)". Only the standard GAP service
+  // is exposed; the CoPhone characteristics stay client-side.
+  ble_svc_gap_device_name_set("CoPots");
+  ble_svc_gap_init();
+  ble_svc_gatt_init();
   nimble_port_freertos_init(host_task);
   nimble_inited_ = true;
   state_ = State::Off;  // tick() promotes to Idle once the host syncs
@@ -606,12 +623,18 @@ void CoPhoneLink::drop_link(const char* why) {
   h_up_ = h_down_ = h_text_ = h_ctrl_ = 0;
   handles_found_ = subscribed_ = subscribed_done_ = 0;
   encrypted_ = authed_ = sas_shown_ = false;
-  auth_tries_ = auth_fails_ = 0;
+  auth_tries_ = 0;  // per leg; auth_fails_ deliberately survives: two legs in a
+                    // row with a mismatched RESP mean a stale bond, not a glitch
   memset(eph_priv_, 0, sizeof(eph_priv_));
   text_fr_.reset();
   ctrl_fr_.reset();
   deadline_ms_ = 0;
-  if (pairing_) end_pairing("link dropped");  // the screen's stale code goes with the leg
+  // The pairing window deliberately SURVIVES a dropped leg: it is the user's
+  // time-bounded request to bind, and a phone that disconnects mid-handshake
+  // (or a leg the cube itself dropped for a stale bond) must not force the
+  // user to walk to the menu again. The next leg sends a fresh HELLO and a
+  // fresh code; only expiry, cancel, forget and `copots off` close the window.
+  // sas_shown_ is cleared above, so a code typed for the dead leg cannot bind.
   if (state_ != State::Off && state_ != State::Idle) {
     state_ = State::Idle;
     next_dial_ms_ = now_ms() + backoff_;
@@ -698,17 +721,33 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
         break;
       }
       if (++subscribed_ == subscribed_done_) {
+        if (encrypted_) {  // a persisted bond restored the link: nothing left to negotiate
+          begin_session();
+          break;
+        }
         deadline_ms_ = now + kSecureTimeoutMs;
         if (ble_gap_security_initiate(conn_) != 0) drop_link("security failed");
       }
       break;
     case CopotsLinkEvent::kEncrypted:
+      // A persisted bond restores encryption on connect, i.e. BEFORE the
+      // service discovery ran. The session may start only once both halves
+      // are in place: the link authenticated and the four handles subscribed
+      // (h_ctrl_ is 0 until then — a CHAL written to handle 0 fails).
       encrypted_ = true;
-      begin_session();
+      if (subscribed_done_ != 0 && subscribed_ == subscribed_done_) begin_session();
       break;
-    case CopotsLinkEvent::kEncFailed:
+    case CopotsLinkEvent::kEncFailed: {
+      // A stale peer bond (the phone forgot us, or its keys no longer match)
+      // must not loop forever: drop the SMP record so the next leg pairs from
+      // scratch. The app-level CHAL still proves which phone this is.
+      ble_gap_conn_desc d;
+      if (conn_ != 0xffff && ble_gap_conn_find(conn_, &d) == 0) {
+        ble_store_util_delete_peer(&d.peer_id_addr);
+      }
       drop_link("encryption failed");
       break;
+    }
     case CopotsLinkEvent::kWriteDone:
       // The completion of a with-response write, identified by its cb_arg
       // tag (see write_cb): a TEXT/CTRL chunk queued before the tail can
@@ -732,11 +771,15 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
 }
 
 void CoPhoneLink::begin_session() {
-  if (bonded_) {
-    send_chal();
-    deadline_ms_ = now_ms() + kAuthTimeoutMs;
-  } else if (pairing_) {
+  // An open pairing window means the user asked to bind (or re-bind) from the
+  // device menu: pairing wins over a stored bond. Sending CHAL to a phone that
+  // is sitting on its pairing screen only yields a mismatched RESP and a drop,
+  // and the code never appears — the bond is replaced once ACCEPT lands.
+  if (pairing_) {
     send_hello();
+    deadline_ms_ = now_ms() + kAuthTimeoutMs;
+  } else if (bonded_) {
+    send_chal();
     deadline_ms_ = now_ms() + kAuthTimeoutMs;
   } else {
     drop_link("no bond, no pairing");
@@ -817,8 +860,15 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
     if (!hg::copots::auth_check_resp(keys, chal_, p + 1)) {
       ++auth_fails_;
       if (bonded_ && auth_fails_ >= 2) {
-        ESP_LOGW(TAG, "auth mismatch twice: bond dropped, re-pair");
+        // The phone no longer holds our pairKey (it was re-bound elsewhere, or
+        // its settings were cleared). Keeping the dead bond loops forever, so
+        // drop it and open the pairing window: the next leg sends HELLO, the
+        // screen shows a code and the phone binds fresh.
+        ESP_LOGW(TAG, "auth mismatch twice: bond dropped, pairing window opened");
         clear_bond();
+        drop_link("auth mismatch, re-pair");  // closes the window on the way out
+        start_pairing();                      // ... so it is opened after the drop
+        return;
       }
       drop_link("auth mismatch");
       return;
