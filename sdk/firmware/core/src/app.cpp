@@ -330,7 +330,7 @@ void App::begin() {
   }
   device_id_ = proto::device_id_for_key(key_.data(), key_.size());
   load_settings();
-  agent_profile_ = setting("profile", "default");  // shown until Hermes confirms it; not a console setting
+  agent_profile_ = setting("profile", "default");  // shown until Pots confirms it; not a console setting
 
   if (hal_.speaker) {
     Action vol;
@@ -389,7 +389,7 @@ void App::begin() {
     Action lang;
     lang.name = "screen.language";
     lang.description = "Set the language of the device's own screen text (menus, hints, status), "
-                       "or auto to follow Hermes's language. Replies are not affected.";
+                       "or auto to follow Pots language. Replies are not affected.";
     json::Value props = json::Value::object();
     json::Value code = json::Value::object();
     json::Value codes = json::Value::array();
@@ -533,7 +533,7 @@ void App::tailnet_reconfigured() {
 void App::connect_now() {
   reconnect_pending_ = false;
   if (server_url_.empty()) {
-    fatal_ = "No Hermes server configured";
+    fatal_ = "No Pots server configured";
     phase_ = Phase::NoNetwork;
     update_model();
     return;
@@ -756,7 +756,7 @@ void App::send_hello() {
       .set("caps", caps)
       .set("actions", acts)
       .set("sensors", sensors);
-  const std::string stored = setting("profile", "");  // only what Hermes confirmed, never what it showed
+  const std::string stored = setting("profile", "");  // only what Pots confirmed, never what it showed
   if (!stored.empty()) hello.set("profile", stored);
   if (face_) hello.set("face", face_->hash);
   json::Value held = json::Value::object();  // the thumbnails kept from an earlier connection
@@ -812,7 +812,7 @@ void App::h_welcome(const json::Value& m) {
   attempts_ = 0;
   paired_ = m["paired"].as_bool();
   unpaired_reason_.clear();  // the server says it again on this connection if it still holds
-  // Hermes's language, for a device whose `language` is auto (docs/protocol.md#welcome-server--device).
+  // Pots language, for a device whose `language` is auto (docs/protocol.md#welcome-server--device).
   hermes_lang_ = hermes_language(m["language"].str_or(""));
   if (lang_auto_) lang_ = hermes_lang_.value_or(i18n::Lang::En);
   int hb = static_cast<int>(m["heartbeat_s"].as_int(20));
@@ -829,10 +829,10 @@ void App::h_welcome(const json::Value& m) {
   set_agent_roster(m["profiles"]);
   if (m["profile"].is_string()) set_agent_profile(m["profile"].as_string());
   profile_pending_.clear();  // the welcome says which profile answers
-  // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
+  // A freshly installed firmware has reached Pots, so it can take the next update: keep it.
   if (hal_.updater && hal_.updater->pending_verify()) {
     hal_.updater->confirm();
-    log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
+    log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Pots; keeping it");
   }
 }
 
@@ -860,7 +860,9 @@ void App::h_profiles(const json::Value& m) {
   if (phase_ != Phase::Online || !m["profiles"].is_array()) return;
   set_agent_roster(m["profiles"]);
   if (profile_picker_open()) {
-    if (agent_profiles_.size() < 2) {
+    // Same threshold as can_switch_profile(): a copots grid stays open with one
+    // agent, because its Settings cell is half the reason it exists.
+    if (agent_profiles_.size() < (profile_.copots ? 1u : 2u)) {
       dismiss_overlay();
     } else {
       update_model();
@@ -876,7 +878,7 @@ void App::h_profile(const json::Value& m) {
   const std::string& error = m["error"].as_string();
   const std::string& profile = m["profile"].as_string();
   if (error.empty()) set_agent_profile(profile);  // a refusal changes nothing
-  // Only the answer to a pending switch (its profile, or a refusal) ends the wait; a profile Hermes
+  // Only the answer to a pending switch (its profile, or a refusal) ends the wait; a profile Pots
   // sends on its own, such as a reset to default, does not.
   if (!profile_pending_.empty() && error.empty() && profile != profile_pending_) return;
   profile_pending_.clear();
@@ -1096,8 +1098,12 @@ std::string App::agent_profile_name() const {
 }
 
 bool App::can_switch_profile() const {
-  return phase_ == Phase::Online && paired_ && agent_profiles_.size() > 1 && mode_ == Mode::Idle && !prompt_showing() &&
-         !ota_busy() && !wifi_setup_open() && profile_pending_.empty();
+  // A copots build has no agent roster of its own: the phone offers one, and the
+  // grid is where Settings lives too. So even a single offered agent is worth
+  // opening -- that is the menu the owner asked for (agent or settings).
+  const size_t need = profile_.copots ? 1 : 2;
+  return phase_ == Phase::Online && paired_ && agent_profiles_.size() >= need && mode_ == Mode::Idle &&
+         !prompt_showing() && !ota_busy() && !wifi_setup_open() && profile_pending_.empty();
 }
 
 bool App::next_agent_profile() {
@@ -1129,7 +1135,14 @@ bool App::select_agent_profile(size_t index) {
 bool App::profile_name_hit(int x, int y) const { return ui_ && !display_sleeping_ && ui_->name_hit(model_, x, y); }
 
 bool App::open_profile_picker() {
-  if (!can_switch_profile()) return false;
+  if (!can_switch_profile()) {
+    // A copots device knows no roster until the phone offers one: ask for it, so
+    // the menu is one press away even on a link that was up before the app had
+    // any agents to name.
+    if (profile_.copots && paired_ && phase_ == Phase::Online && agent_profiles_.empty())
+      send(proto::message("profiles"));
+    return false;
+  }
   if (settings_open()) close_settings();
   overlay_ = Overlay::Profiles;
   overlay_until_ = 0;
@@ -1357,7 +1370,7 @@ void App::h_status(const json::Value& m) {
 }
 
 void App::h_transcript(const json::Value& m) {
-  // What speech-to-text heard; shown as the user's line while Hermes works.
+  // What speech-to-text heard; shown as the user's line while Pots works.
   user_echo_ = m["text"].as_string();
   last_turn_rx_ = now();
   if (status_ == "Sending...") status_.clear();
@@ -1524,7 +1537,7 @@ void App::h_notify(const json::Value& m) {
   if (!profile_.copots) return;
   wake_display();
   if (face_down_) reply_while_face_down_ = true;  // shown from the top on the turn-over
-  if (recording_unsent()) return;  // a recording on its way to Hermes is not interrupted
+  if (recording_unsent()) return;  // a recording on its way to Pots is not interrupted
   turn_takes_screen();
   notify_chat_ = m["chat"].as_string();
   notify_title_ = m["title"].as_string();
@@ -1648,8 +1661,8 @@ void App::h_reply(const json::Value& m) {
 }
 
 void App::h_audio_start(const json::Value& m) {
-  if (face_down_) return;  // face down mutes Hermes; the stream is never begun, its frames are dropped
-  alarm_ringing_ = false;  // Hermes speaks now: the alarm stays on screen, quiet
+  if (face_down_) return;  // face down mutes Pots; the stream is never begun, its frames are dropped
+  alarm_ringing_ = false;  // Pots speaks now: the alarm stays on screen, quiet
   close_setup_screens();
   wake_display();
   if (settings_open()) close_settings();
@@ -1975,7 +1988,7 @@ void App::answer_prompt(bool yes) {
   reply.set("id", prompt_id_).set("answer", yes ? "yes" : "no");
   send(reply);
   clear_prompt();
-  last_turn_rx_ = now();  // Hermes resumes the turn from here
+  last_turn_rx_ = now();  // Pots resumes the turn from here
   set_hint_flash(tr(yes ? i18n::Msg::AnsweredYes : i18n::Msg::AnsweredNo));
 }
 
@@ -2203,7 +2216,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
   }
   if (pressed && wake_display()) {
     // With wake_talk, the TALK key that lights the screen goes on to talk, as on a lit screen. A
-    // face-down gadget, the alarm, a question, the menu, or no Hermes to talk to: it only wakes.
+    // face-down gadget, the alarm, a question, the menu, or no Pots to talk to: it only wakes.
     const bool talk_now = talk_key && wake_talk_ && !face_down_ && !alarm_ && can_talk() && !prompt_showing() &&
                           !settings_open() && !cancel_held_;
     if (!talk_now) {
@@ -2387,7 +2400,9 @@ void App::on_button(Button button, bool pressed, bool touch) {
           const bool quick = now() - up_down_at_ < 700;
           up_down_at_ = 0;
           if (quick) {
-            if (agent_profiles_.size() > 1) open_profile_picker();
+            // The grid carries the Settings cell too, so on a copots build it IS
+            // the menu: agent or settings, one press away.
+            if (!agent_profiles_.empty()) open_profile_picker();
             else open_settings();
           }
           else {
@@ -2505,7 +2520,7 @@ void App::send_mic_frame() {
 }
 
 void App::finish_listening() {
-  talk_key_armed_ = false;  // a recording on its way to Hermes is not one a second press can take back
+  talk_key_armed_ = false;  // a recording on its way to Pots is not one a second press can take back
   if (hal_.mic) hal_.mic->stop();
   if (rec_on_) {
     // audio.end goes once the link has taken all of the recording (pump_recording).
@@ -2533,7 +2548,7 @@ void App::finish_listening() {
   rec_stats_.last_unsent = mic_unsent_;
   rec_stats_.last_backlog_ms = rec_stats_.last_resends = 0;
   if (!send(end)) {
-    // Hermes would wait for the rest of the recording and never answer.
+    // Pots would wait for the rest of the recording and never answer.
     mode_ = Mode::Idle;
     mode_since_ = now();
     notice_ = tr(i18n::Msg::CouldntSendRecording);
@@ -2607,9 +2622,9 @@ bool App::send_audio_start() {
       .set("rate", profile_.mic_rate)
       .set("format", "pcm16")
       .set("mode", hands_free_ ? "tap" : "hold");
-  // Sent again after a lost connection: how long ago it began. Hermes may ignore it.
+  // Sent again after a lost connection: how long ago it began. Pots may ignore it.
   if (rec_resends_) start.set("resent", rec_resends_).set("age_ms", now() - rec_started_at_);
-  // Said to be translated, whenever it arrives: Hermes never answers it (interpreter mode).
+  // Said to be translated, whenever it arrives: Pots never answers it (interpreter mode).
   if (rec_interpret_) start.set("interpret", true);
   return send(start);
 }
@@ -2708,7 +2723,7 @@ void App::start_new_session() {
 void App::cancel_turn() {
   stop_playback();
   if (rec_on_) {
-    // Not all of the recording went yet, so Hermes has no turn to cancel: drop the upload.
+    // Not all of the recording went yet, so Pots has no turn to cancel: drop the upload.
     cancel_upload("cancelled");
   } else {
     send(proto::message("cancel"));
@@ -2997,7 +3012,7 @@ void App::flush_sensors() {
 }
 
 void App::flush_display_state() {
-  // Not rate limited: Hermes holds back screen updates while it is dark and sends
+  // Not rate limited: Pots holds back screen updates while it is dark and sends
   // the latest as soon as it lights up.
   if (phase_ != Phase::Online || display_sleeping_ == display_sleep_sent_) return;
   json::Value msg = proto::message("state");
@@ -3271,8 +3286,8 @@ void App::tick() {
     else end_held_recording();
     update_model();
   }
-  if (!prompt_id_.empty() || !choice_id_.empty()) last_turn_rx_ = t;  // Hermes is waiting for the user, not stuck
-  // Hermes ends every turn it starts (turn.end), and a lost connection ends it here: once
+  if (!prompt_id_.empty() || !choice_id_.empty()) last_turn_rx_ = t;  // Pots is waiting for the user, not stuck
+  // Pots ends every turn it starts (turn.end), and a lost connection ends it here: once
   // it has started, the device waits on (the screen lit) through a long task.
   if (mode_ == Mode::Thinking && elapsed(t, last_turn_rx_) > (turn_started_ ? kTurnTimeoutMs : kThinkingTimeoutMs)) {
     if (rec_on_) cancel_upload("timeout");  // a recording the link never finished taking
@@ -3496,7 +3511,7 @@ void App::update_model() {
   if (phase_ == Phase::Boot) {
     m.screen = Screen::Boot;
     m.hero = true;
-    m.headline = "Hermes";
+    m.headline = "Pots";
     m.detail = tr(Msg::StartingFirmware, {profile_.firmware});
     m.hint = device_id_;
   } else if (ota_ == Ota::Receiving || ota_ == Ota::Restarting) {
@@ -3719,11 +3734,12 @@ void App::update_model() {
     const bool pick = !dash_targets().empty() && !profile_.touch_screen;
     m.hint = profile_.touch_screen ? std::string(tr(Msg::SwipeDownToClose))
              : pick ? tr(profile_.copots ? Msg::CopotsListHint : Msg::DashboardBotsHint,
-                         {control(profile_.cancel_label), control(profile_.cancel_label)})
+                         {control(profile_.cancel_label),
+                          control(profile_.copots ? profile_.talk_label : profile_.cancel_label)})
                     : tr(Msg::ButtonToClose, {cancel});
   } else if (overlay_ == Overlay::Card) {
     m.screen = Screen::Card;
-    m.headline = card_title_.empty() ? "Hermes" : card_title_;
+    m.headline = card_title_.empty() ? "Pots" : card_title_;
     m.hint = tr(Msg::ButtonToClose, {cancel});
     // A short card is a caption under the mascot; a long one gets the text layout and pages, as
     // does a structured one (a list, a progress bar or a code).
@@ -3754,7 +3770,7 @@ void App::update_model() {
     m.screen = Screen::Responding;
     // In interpreter mode the label stays while the translation is spoken: it names who speaks
     // next, and that person may answer before the speech has ended.
-    m.headline = interpret_ ? interpret_label_.c_str() : m.speaking ? tr(Msg::Speaking) : "Hermes";
+    m.headline = interpret_ ? interpret_label_.c_str() : m.speaking ? tr(Msg::Speaking) : "Pots";
     m.detail = status_;
     m.body = reply_;
     m.hint = profile_.touch_screen && touch_talk_ ? std::string(tr(Msg::HoldToReply)) : tr(Msg::ButtonToReply, {talk});

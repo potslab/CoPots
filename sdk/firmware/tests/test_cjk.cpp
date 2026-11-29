@@ -64,7 +64,7 @@ TEST("face: with the CJK font, a step of an expression's mark leaves nothing of 
     m.hero = true;
     m.link = hg::Link::Online;
     m.title = "Desk";
-    m.headline = "Hi, I'm Hermes";
+    m.headline = "Hi, I'm Pots";
     m.detail = "Ask me anything";
     m.hint = "Hold TALK";
     m.frame = 10;

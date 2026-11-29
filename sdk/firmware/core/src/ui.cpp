@@ -1130,15 +1130,23 @@ void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
       c.fill_rect(margin, y + row_h - 1, right - margin, 1, kFaint);
       continue;
     }
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone_color(row.tone));
+    // The cursor is a filled row, not a hairline: on a 240 px panel a 2 px
+    // underline under a row is invisible, and the owner could not tell which
+    // chat the buttons had walked to or that they walked at all.
+    if (cursor) c.fill_rect(0, y, w, row_h - 1, kAccent);
+    const uint16_t ink = cursor ? kBg : kText;
+    const uint16_t tone = cursor ? kBg : tone_color(row.tone);
+    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone);
     const int lx = margin + 2 * r + 3 * s;
     const int cols = cols_for(right - lx, s);
     // The value keeps up to half the row; the label gets the rest, less a space.
     const std::string value = fit(row.value, std::min<int>(static_cast<int>(font::length(row.value)), cols / 2));
     const int value_cols = static_cast<int>(font::length(value));
-    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, kText);
-    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone_color(row.tone));
-    if (cursor) c.fill_rect(margin, y + row_h - 2, right - margin, 2, kDim);  // TALK switches here
+    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, ink);
+    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone);
+    if (cursor) {  // the arrow says "this one", the filled row says "you are here"
+      c.text(1, ty, ">", s, kBg);
+    }
   }
   if (scrolls) {
     const int track_y = y0 + margin, track_h = std::min(rows * row_h, y1 - track_y);

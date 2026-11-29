@@ -417,13 +417,13 @@ TEST("app: unpaired devices show the pairing code until approved") {
 }
 
 TEST("app: a device a route refuses says so until a new connection or approval") {
-  const std::string asking = "Asking Hermes for a pairing code...";
+  const std::string asking = "Asking Pots for a pairing code...";
   Rig r;
   r.bring_online(true);
   r.server(R"({"type":"unpaired","reason":"routed"})");
   CHECK(r.app.screen() == hg::Screen::Pairing);
   CHECK_EQ(r.app.model().headline, std::string("Refused by a route"));
-  CHECK_EQ(r.app.model().detail, std::string("Remove its route on the Hermes host."));
+  CHECK_EQ(r.app.model().detail, std::string("Remove its route on the Pots host."));
   CHECK_EQ(r.app.model().hint, r.app.device_id());
   CHECK(r.app.console("status").find(R"("unpaired_reason":"routed")") != std::string::npos);
   r.server(R"({"type":"paired"})");
@@ -1506,7 +1506,7 @@ TEST("app: once Hermes starts the turn, Thinking waits with the screen lit throu
   lost.server(R"({"type":"ping"})");
   lost.advance(11000);
   CHECK(lost.app.screen() == hg::Screen::Ready);
-  CHECK_EQ(lost.app.model().detail, std::string("No reply from Hermes"));
+  CHECK_EQ(lost.app.model().detail, std::string("No reply from Pots"));
 }
 
 TEST("app: a reply the screen went dark on comes back with the wake until an input meets it") {
@@ -4896,7 +4896,7 @@ TEST("phone: boards without Bluetooth have no phone item, command or status") {
   r.bring_online(true);
   CHECK(r.app.open_settings());
   CHECK(!find_setting(r, "Phone app"));
-  CHECK(find_setting(r, "Back to Hermes"));  // the items around it are still reachable
+  CHECK(find_setting(r, "Back to Pots"));  // the items around it are still reachable
   r.app.console("settings close");
   CHECK_EQ(r.app.console("phone"), std::string("@error Bluetooth is not enabled on this board"));
   CHECK_EQ(r.app.console("phone pair"), std::string("@error Bluetooth is not enabled on this board"));
@@ -5267,19 +5267,19 @@ TEST("dashboard: touch boards open it with a swipe down") {
 TEST("language: English by default, and set language switches the device's own text") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK_EQ(r.app.model().hint, std::string("hold TALK to talk"));
   CHECK(r.app.model().lang == hg::i18n::Lang::En);
   CHECK_EQ(r.app.console("set language ru"), std::string("@ok language"));
   CHECK_EQ(r.fake.kv["language"], std::string("ru"));
   CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
-  CHECK_EQ(r.app.model().headline, std::string("Я, Хер Потс - чем помочь?"));
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
   CHECK_EQ(r.app.model().detail, std::string("Спроси о чём угодно"));
   CHECK_EQ(r.app.model().hint, std::string("держи TALK, чтобы говорить"));
   CHECK_EQ(r.app.console("get language"), std::string(R"(@value {"key":"language","value":"ru"})"));
   // An empty value goes back to English.
   CHECK_EQ(r.app.console("set language"), std::string("@ok language"));
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
 }
 
 TEST("language: an unknown code is refused and changes nothing") {
@@ -5288,7 +5288,7 @@ TEST("language: an unknown code is refused and changes nothing") {
   CHECK_EQ(r.app.console("set language xx"), std::string("@error language must be one of: en es auto"));
   CHECK_EQ(r.app.console("set language ES"), std::string("@error language must be one of: en es auto"));
   CHECK(r.fake.kv.find("language") == r.fake.kv.end());
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   // A stored value this firmware doesn't know (from a newer one) reads as English.
   r.fake.kv["language"] = "xx";
   r.app.console("set volume 50");  // reloads the settings
@@ -5322,13 +5322,13 @@ TEST("language: the settings menu has a Language item that steps through the lan
   r.app.console("release");
   CHECK_EQ(r.fake.kv["language"], std::string("auto"));  // after the last translation: follow Hermes
   CHECK_EQ(r.app.model().detail, std::string("Language"));  // this Hermes named no language: English
-  CHECK(r.app.model().body.find("Automatic, as Hermes: English") != std::string::npos);
+  CHECK(r.app.model().body.find("Automatic, as Pots: English") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
   CHECK_EQ(r.fake.kv["language"], std::string("en"));
   CHECK_EQ(r.app.model().detail, std::string("Language"));
   // Every other item is still reachable after it.
-  CHECK(find_setting(r, "Back to Hermes"));
+  CHECK(find_setting(r, "Back to Pots"));
   CHECK(find_setting(r, "Speaker volume"));
 }
 
@@ -5349,7 +5349,7 @@ TEST("language: the agent can set it through the screen.language action") {
   r.server(R"({"type":"action","id":"l1","name":"screen.language","args":{"language":"es"}})");
   const Value* res = r.fake.last("action.result");
   CHECK(res && (*res)["ok"].as_bool() && (*res)["result"]["language"].as_string() == "es");
-  CHECK_EQ(r.app.model().headline, std::string("Hola, soy Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hola, soy Pots"));
   r.server(R"({"type":"action","id":"l2","name":"screen.language","args":{"language":"klingon"}})");
   res = r.fake.last("action.result");
   CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en es auto");
@@ -5381,7 +5381,7 @@ TEST("language: the dashboard's headings and states are translated") {
   const auto& rows = r.app.model().dash;
   CHECK_EQ(rows.size(), size_t(7));
   if (rows.size() != 7) return;
-  CHECK_EQ(rows[0].label, std::string("Sesiones de Hermes"));
+  CHECK_EQ(rows[0].label, std::string("Sesiones de Pots"));
   CHECK_EQ(rows[1].value, std::string("ocupada"));
   CHECK(rows[2].value == "aprobar" && rows[2].tone == hg::DashRow::Tone::Waiting);
   CHECK_EQ(rows[3].value, std::string("en reposo"));
@@ -5399,8 +5399,8 @@ TEST("language: the status report keeps its English reason while the screen tran
   r.advance(1000);
   CHECK(r.app.screen() == hg::Screen::Error);
   CHECK_EQ(r.app.model().headline, std::string("Falta configurar"));
-  CHECK(r.app.model().detail.rfind("No hay servidor de Hermes configurado", 0) == 0);
-  CHECK(r.app.console("status").find("No Hermes server configured") != std::string::npos);
+  CHECK(r.app.model().detail.rfind("No hay servidor de Pots configurado", 0) == 0);
+  CHECK(r.app.console("status").find("No Pots server configured") != std::string::npos);
 }
 
 TEST("profiles: hello offers switching; welcome brings the roster") {
@@ -5421,10 +5421,10 @@ TEST("profiles: hello offers switching; welcome brings the roster") {
 TEST("profiles: settings ask Hermes for the next profile and keep what it confirms") {
   Rig r;
   r.bring_online_with_profiles();
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(r.app.open_settings());
-  CHECK(find_setting(r, "Hermes profile"));
-  CHECK(r.app.model().body.find("Hermes") != std::string::npos);
+  CHECK(find_setting(r, "Pots profile"));
+  CHECK(r.app.model().body.find("Pots") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
   const Value* select = r.fake.last("profile.select");
@@ -5452,7 +5452,7 @@ TEST("profiles: without a roster the settings menu has no profile entry") {
   Rig r;
   r.bring_online(true);
   CHECK(r.app.open_settings());
-  CHECK(!find_setting(r, "Hermes profile"));
+  CHECK(!find_setting(r, "Pots profile"));
   CHECK(!r.app.next_agent_profile());
 }
 
@@ -5670,7 +5670,7 @@ TEST("profiles: buttons show Change in Settings, tap-to-talk the swipe; one prof
   single.bring_online(true);
   single.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default",)"
                 R"("profiles":[{"id":"default","name":"Hermes"}]})");
-  CHECK_EQ(single.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(single.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(single.app.model().detail.find("name") == std::string::npos);
   CHECK(single.app.model().detail.find("Settings") == std::string::npos);
   CHECK_EQ(name_point(single).first, -1);
@@ -6190,7 +6190,7 @@ TEST("language: auto follows the language Hermes names in welcome") {
   r.fake.kv["language"] = "auto";
   welcome_with_language(r, "ru");
   CHECK(r.app.model().lang == hg::i18n::Lang::Ru);
-  CHECK_EQ(r.app.model().headline, std::string("Я, Хер Потс - чем помочь?"));
+  CHECK_EQ(r.app.model().headline, std::string("Я, Потсик - чем помочь?"));
   // A region or script falls back to its language; case and underscores don't matter.
   for (const char* id : {"ru-RU", "RU_RU", "ru-419"}) {
     Rig other;
@@ -6206,7 +6206,7 @@ TEST("language: auto is English when Hermes names none, or one this firmware lac
     r.fake.kv["language"] = "auto";
     welcome_with_language(r, id);
     CHECK(r.app.model().lang == hg::i18n::Lang::En);
-    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   }
 }
 
@@ -8096,7 +8096,7 @@ TEST("double press: a press that answers a question or selects Back in the menu 
   Rig menu;
   menu.bring_online_with_profiles(true, "ops");
   CHECK(menu.app.open_settings());
-  CHECK(find_setting(menu, "Back to Hermes"));
+  CHECK(find_setting(menu, "Back to Pots"));
   press_talk(menu, 60);
   CHECK(!menu.app.settings_open());
   menu.advance(100);
@@ -8205,7 +8205,7 @@ TEST("settings list: every offered item is a row with its icon and state, and th
   const int mic = settings_row(r, "Microphone check");
   CHECK(mic > 0 && rows[static_cast<size_t>(mic)].kind == hg::SettingRow::Kind::Action);
   CHECK(rows[static_cast<size_t>(mic)].value.empty());
-  CHECK_EQ(rows.back().label, std::string("Back to Hermes"));
+  CHECK_EQ(rows.back().label, std::string("Back to Pots"));
   CHECK(settings_row(r, "Power off") < 0);  // not offered on this board: no row
   // Buttons move the selection; the model's detail and body follow it.
   r.app.on_button(hg::Button::Down, true);
@@ -8293,7 +8293,7 @@ TEST("settings list: buttons scroll the list smoothly to the selection, and back
   CHECK(r.app.open_settings());
   CHECK_EQ(r.app.model().settings_scroll, 0);
   r.app.on_button(hg::Button::Up, true);  // wraps to the last row, Back
-  CHECK_EQ(r.app.model().detail, std::string("Back to Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("Back to Pots"));
   CHECK_EQ(r.app.model().settings_scroll, 0);  // nothing jumps: the list eases there
   std::vector<int> path;
   for (int i = 0; i < 30; ++i) {
@@ -8495,7 +8495,7 @@ TEST("settings list: a value cut short on its row keeps its full text in the des
   };
   // "English" fits beside the label, so the description drops the repeat; the long
   // value is cut on the row, so its full line stays in the description.
-  CHECK(selected_h("Automatic, as Hermes: English") > selected_h("English"));
+  CHECK(selected_h("Automatic, as Pots: English") > selected_h("English"));
 }
 
 TEST("settings list: a tap while the list eases changes the row that was under the finger") {
@@ -8505,7 +8505,7 @@ TEST("settings list: a tap while the list eases changes the row that was under t
   CHECK(r.app.open_settings());
   hg::TouchGestures touch(r.app);
   r.app.on_button(hg::Button::Up, true);  // to the last item: the list starts easing to the end
-  CHECK_EQ(r.app.model().detail, std::string("Back to Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("Back to Pots"));
   const int last = r.app.model().settings_sel;
   // A row in the middle of the screen, as it is now.
   const int x = r.fake.width / 2, y = r.fake.height / 2;
@@ -9315,7 +9315,7 @@ TEST("recording buffer: once its audio.end goes, the Thinking timeout is the sho
     r.server(R"({"type":"ping","ts":1})");
   }
   CHECK(!r.app.in_turn());
-  CHECK_EQ(r.app.model().detail, std::string("No reply from Hermes"));
+  CHECK_EQ(r.app.model().detail, std::string("No reply from Pots"));
 }
 
 // The camera mode: the settings menu's Camera item riding hg::Camera (CoreS3, #294 PR 1).
@@ -10093,7 +10093,7 @@ TEST("choice: a question longer than the header wraps above the answers, whole, 
     };
     const std::vector<uint16_t> whole = shown(question);
     CHECK(r.app.screen() == hg::Screen::Choice);
-    CHECK_EQ(r.app.model().headline, std::string("Hermes asks"));
+    CHECK_EQ(r.app.model().headline, std::string("Pots asks"));
     CHECK_EQ(r.app.model().detail, question);
     question.back() = 'i';
     CHECK(shown(question) != whole);
@@ -10765,7 +10765,7 @@ TEST("interpret: hello says the device draws interpreter mode") {
 TEST("interpret: the idle screen names the languages until Hermes turns the mode off") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   r.server(R"({"type":"interpret","on":true,"label":"ES > EN"})");
   CHECK(r.app.screen() == hg::Screen::Ready);
   CHECK_EQ(r.app.model().headline, std::string("ES > EN"));
@@ -10775,7 +10775,7 @@ TEST("interpret: the idle screen names the languages until Hermes turns the mode
   r.server(R"({"type":"interpret","on":true,"label":"EN > ES"})");
   CHECK_EQ(r.app.model().headline, std::string("EN > ES"));
   r.server(R"({"type":"interpret","on":false})");
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   CHECK(r.app.status_json().find("\"interpret\"") == std::string::npos);
 }
 
@@ -10847,7 +10847,7 @@ TEST("interpret: holding CANCEL counts down and asks to leave the mode, never fo
   r.server(R"({"type":"interpret","on":false})");
   r.server(R"({"type":"turn.end","turn":"","outcome":"cancelled"})");
   CHECK(r.app.screen() == hg::Screen::Ready);
-  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Pots"));
   // Outside the mode the same hold asks for a new session.
   r.app.on_button(hg::Button::Cancel, true);
   r.advance(2200);

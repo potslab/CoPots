@@ -314,7 +314,7 @@ TEST("ready: a colour face is sent at the largest size Ready draws it, so it is 
     hg::UiModel ready;
     ready.screen = Screen::Ready;
     ready.hero = true;
-    ready.headline = "Hi, I'm Hermes";
+    ready.headline = "Hi, I'm Pots";
     ready.detail = "Ask me anything";
     ready.face = &colour;
     f.ui.render(ready);
@@ -351,7 +351,7 @@ TEST("ready: a colour face blinks and talks at the mascot's cadence, and repaint
       colour.talk = {talk.data(), static_cast<uint16_t>(ty), static_cast<uint16_t>(tr)};
       hg::UiModel m;
       m.hero = true;
-      m.headline = "Hi, I'm Hermes";
+      m.headline = "Hi, I'm Pots";
       m.detail = lines == 2 ? "Tap the name to switch profile. Ask me anything" : "Ask me anything";
       m.caption_lines = static_cast<uint8_t>(lines);
       m.face = &colour;
