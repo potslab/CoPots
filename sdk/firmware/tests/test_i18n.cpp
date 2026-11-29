@@ -61,7 +61,7 @@ TEST("i18n: every language has a code, a name and parses back") {
 
 TEST("i18n: English is the catalogue's own text, and other languages fall back to it") {
   CHECK_EQ(std::string(hg::i18n::text(Lang::En, Msg::Ready)), std::string("Ready"));
-  CHECK_EQ(std::string(hg::i18n::english(Msg::HiImHermes)), std::string("Hi, I'm Hermes"));
+  CHECK_EQ(std::string(hg::i18n::english(Msg::HiImHermes)), std::string("Hi, I'm Pots"));
   CHECK_EQ(std::string(hg::i18n::text(Lang::Ru, Msg::Ready)), std::string("Готов"));
   for (Msg m : all_messages()) {
     // Every message reads as something, in every language.
@@ -126,10 +126,15 @@ TEST("i18n: weekday and month names are at most 3 columns in every language") {
   }
 }
 
-TEST("i18n: folding to the font keeps Latin-1 and replaces the rest") {
+TEST("i18n: folding to the font keeps Latin-1 and the typographic set, replaces the rest") {
   using hg::i18n::fold_to_font;
   CHECK_EQ(fold_to_font("¿Cómo estás? ¡Sí! Ñandú"), std::string("¿Cómo estás? ¡Sí! Ñandú"));
-  CHECK_EQ(fold_to_font("“quoted” – it’s…"), std::string("\"quoted\" - it's..."));
+  // The font draws the dashes, the curly quotes and the ellipsis itself now, so
+  // folding leaves them alone: they used to be spelled out as "-" and "...",
+  // which is what made a reply read like a terminal transcript.
+  CHECK_EQ(fold_to_font("“quoted” – it’s…"), std::string("“quoted” – it’s…"));
+  CHECK_EQ(fold_to_font("an — em dash"), std::string("an — em dash"));
+  CHECK_EQ(fold_to_font("№ 5 → done"), std::string("№ 5 → done"));
 #if HG_CJK_FONT
   // The CJK font has these two; the emoji it does not, and it stays one column.
   CHECK_EQ(fold_to_font("日本 🙂"), std::string("日本 ?"));
