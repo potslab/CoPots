@@ -11121,3 +11121,34 @@ TEST("zz dbg interpret") {
   r.server(R"({"type":"interpret","on":true,"label":"ES > EN"})"); st("interpret");
   r.advance(20); st("adv20");
 }
+
+TEST("mascot: every size a panel can need is in the table, and pick takes the largest that fits") {
+  // 64, 96, 144 and 192 px sets, three frames each: a panel gets its own size, never a stretch.
+  for (int size : {64, 96, 144, 192})
+    for (auto frame : {hg::mascot::Frame::Idle, hg::mascot::Frame::Blink, hg::mascot::Frame::Talk}) {
+      const hg::mascot::Bitmap* b = hg::mascot::pick(size, frame);
+      CHECK(b != nullptr);
+      if (b) CHECK_EQ(b->size, size);
+    }
+  CHECK_EQ(hg::mascot::pick(150, hg::mascot::Frame::Idle)->size, 144);
+  CHECK_EQ(hg::mascot::pick(100, hg::mascot::Frame::Blink)->size, 96);
+  CHECK_EQ(hg::mascot::pick(70, hg::mascot::Frame::Talk)->size, 64);
+  // No room at all still answers the smallest, so a hero screen is never blank.
+  CHECK_EQ(hg::mascot::pick(0, hg::mascot::Frame::Idle)->size, 64);
+}
+
+TEST("mascot: the panel's room picks the size it draws") {
+  struct Panel { int w, h; int face; } panels[] = {
+      {320, 240, 144},  // the cube: the biggest set its band leaves
+      {240, 240, 192},  // square panels fit the largest
+      {240, 135, 64},   // the narrow LCD band only has room for the smallest
+      {128, 128, 64},   // and so has the small square
+  };
+  for (const Panel& p : panels) {
+    FakeHal f;
+    f.make_panel(p.w, p.h);
+    hg::Ui u(f);
+    CHECK_EQ(u.face_px(), p.face);
+  }
+}
+
