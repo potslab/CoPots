@@ -193,6 +193,10 @@ struct UiModel {
   // animating from `now_ms`. Off by default: the host tests' models keep the
   // deterministic mascot; the app turns the port on (App::update_model).
   bool potsy = false;
+  // The work the character mimes while a request is running (0 = none): the
+  // App maps the tool the agent is using to one of the Potsy work pools
+  // (see potsy_glue.hpp, potsy::setWork). Idle draws the rest.
+  int8_t work = 0;
   uint32_t now_ms = 0;
 };
 

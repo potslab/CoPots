@@ -212,6 +212,8 @@ const App::Route App::kRoutes[] = {
     {"notice", &App::h_notice},           {"error", &App::h_error},
     {"transcript", &App::h_transcript},   {"prompt", &App::h_prompt},
     {"sessions", &App::h_sessions},       {"history", &App::h_history},
+    {"notify", &App::h_notify},           {"tool", &App::h_tool},
+    {"filler", &App::h_filler},
     {"prompt.close", &App::h_prompt_close}, {"ota.offer", &App::h_ota_offer},
     {"choice", &App::h_choice},           {"choice.close", &App::h_choice_close},
     {"interpret", &App::h_interpret},
@@ -1274,12 +1276,17 @@ void App::h_turn_start(const json::Value& m) {
   reply_final_ = false;
   last_turn_rx_ = now();
   if (!recording_unsent()) {
-    if (mode_ != Mode::Thinking) {
-      reply_.clear();
-      scroll_ = -1;
+    // The message an unsolicited notify put on screen is the text this turn is
+    // about to speak: keep it (and stay out of "Thinking"), so the answer does
+    // not blank and then rebuild the same words.
+    if (!notify_shown_) {
+      if (mode_ != Mode::Thinking) {
+        reply_.clear();
+        scroll_ = -1;
+      }
+      mode_ = Mode::Thinking;
+      mode_since_ = now();
     }
-    mode_ = Mode::Thinking;
-    mode_since_ = now();
   }
   status_.clear();
 }
@@ -1289,6 +1296,8 @@ void App::h_turn_end(const json::Value& m) {
   if (!active_turn_.empty() && !turn.empty() && turn != active_turn_) return;
   turn_done_ = true;
   last_turn_rx_ = now();
+  work_kind_ = 0;  // the request is over: the character goes back to idling
+  notify_shown_ = false;  // the turn that followed the message has ended
   if (m["outcome"].as_string() == "failure" && reply_.empty()) {
     notice_ = tr(i18n::Msg::RequestFailed);
     notice_until_ = now() + 8000;
@@ -1402,14 +1411,134 @@ void App::h_history(const json::Value& m) {
   card_progress_ = -1;
   card_qr_ = {};
   card_scroll_ = 0;
-  page_at_ = now() + page_dwell_ms();
-  overlay_ = Overlay::Card;
-  overlay_until_ = 0;  // the transcript stays until the user closes it
+  // A switch the cube made on its own, right before a recording (a message
+  // arrived from another chat): the transcript is not shown — the recording
+  // owns the screen and must not be covered by a card mid-utterance.
+  const bool answering = mode_ == Mode::Listening || rec_on_;
+  if (!answering) {
+    page_at_ = now() + page_dwell_ms();
+    overlay_ = Overlay::Card;
+    overlay_until_ = 0;  // the transcript stays until the user closes it
+  }
   if (session_pending_) {
     session_pending_ = false;  // the history is the pick's confirmation
-    set_hint_flash(tr(i18n::Msg::CopotsSwitched));
+    if (!answering) set_hint_flash(tr(i18n::Msg::CopotsSwitched));
     request_sessions();  // the list's active marking comes from Pots, not from us
   }
+}
+
+bool App::session_is_active(const std::string& token) const {
+  for (const SessionItem& s : pot_sessions_)
+    if (s.active && s.token == token) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// What the agent is doing, for the character's work pool.
+//
+// The phone names the tool it is running ({"type":"tool","name":"web_search"});
+// a host that only sends prose (a status or filler line) is read for the same
+// words. The kinds match potsy::Work in core/src/potsy/potsy.cpp:
+//   1 THINK, 2 WEB, 3 CALENDAR, 4 CONTACTS, 5 DOCS, 6 MEDIA, 7 CODE, 8 MEMORY.
+// Everything unknown falls to THINK, which is honest: the request is running,
+// we just do not know what at.
+
+int8_t App::work_kind_for(std::string_view raw) const {
+  std::string s(raw);
+  for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  struct Kind { const char* word; int8_t kind; };
+  // Tool names first (they are exact), then the words a status line uses.
+  static const Kind kWords[] = {
+      // --- the web
+      {"web_search", 2}, {"fetch_url", 2}, {"open_url", 2}, {"browse", 2},
+      {"search", 2}, {"поиск", 2}, {"ищу", 2}, {"гуглю", 2}, {"интернет", 2},
+      // --- the calendar, reminders, scheduled tasks
+      {"calendar", 3}, {"schedule_task", 3}, {"cancel_task", 3}, {"list_tasks", 3},
+      {"execute_at", 3}, {"reminder", 3}, {"get_local_time", 3},
+      {"напомина", 3}, {"календар", 3}, {"встреч", 3}, {"задач", 3},
+      {"расписан", 3}, {"время", 3}, {"который час", 3},
+      // --- contacts, messages, mail
+      {"contacts", 4}, {"send_sms", 4}, {"reply_sms", 4}, {"check_sms", 4},
+      {"read_sms", 4}, {"search_sms", 4}, {"compose_email", 4}, {"send_email", 4},
+      {"reply_email", 4}, {"check_email", 4}, {"read_email", 4}, {"search_email", 4},
+      {"setup_email", 4}, {"notifications", 4}, {"email", 4}, {"sms", 4},
+      {"контакт", 4}, {"письм", 4}, {"почт", 4}, {"сообщени", 4}, {"звон", 4},
+      {"уведомлени", 4},
+      // --- documents, notes, files
+      {"read_file", 5}, {"write_file", 5}, {"list_dir", 5}, {"docx", 5}, {"pdf", 5},
+      {"notes", 5}, {"vault", 5}, {"obsidian", 5}, {"документ", 5}, {"файл", 5},
+      {"заметк", 5}, {"читаю", 5},
+      // --- images, video, audio
+      {"image", 6}, {"imagen", 6}, {"video", 6}, {"media", 6}, {"speech", 6},
+      {"tldraw", 6}, {"картинк", 6}, {"изображени", 6}, {"видео", 6}, {"рису", 6},
+      {"озвуч", 6}, {"нарису", 6},
+      // --- code, the shell, the terminal
+      {"execute_shell_command", 7}, {"shell", 7}, {"terminal", 7}, {"bash", 7},
+      {"code", 7}, {"adb_", 7}, {"терминал", 7}, {"команд", 7}, {"код", 7},
+      {"скрипт", 7},
+      // --- memory, the vault of facts
+      {"memory_store", 8}, {"memory_learn", 8}, {"memory_forget", 8},
+      {"memory_reinforce", 8}, {"promote_learning", 8}, {"память", 8},
+      {"запомни", 8},
+      // --- the generic "thinking" words, last so a real tool wins
+      {"think", 1}, {"дума", 1}, {"разбира", 1}, {"проверя", 1}, {"смотрю", 1},
+  };
+  for (const Kind& k : kWords)
+    if (s.find(k.word) != std::string::npos) return k.kind;
+  return 0;
+}
+
+void App::h_tool(const json::Value& m) {
+  if (!profile_.copots) return;
+  const std::string name = m["name"].as_string();
+  const int8_t kind = work_kind_for(name);
+  work_kind_ = kind ? kind : 1;  // a tool we do not know is still work
+  // The tool runs for as long as the turn does; this bound only covers a phone
+  // that goes silent, so the character does not mime a search forever.
+  work_until_ = now() + 20000;
+  if (mode_ == Mode::Idle) mode_ = Mode::Thinking;  // a tool implies a turn
+  if (mode_ == Mode::Thinking) mode_since_ = now();
+  last_turn_rx_ = now();
+}
+
+// A filler line ("Думаю…") names nothing, but a host that puts the task in it
+// ("Ищу в интернете…") gives the character something to mime.
+void App::h_filler(const json::Value& m) {
+  if (!profile_.copots) return;
+  const std::string text = m["text"].as_string();
+  const int8_t kind = work_kind_for(text);
+  if (kind) {
+    work_kind_ = kind;
+    work_until_ = now() + 20000;
+  }
+  if (mode_ == Mode::Idle) mode_ = Mode::Thinking;
+  last_turn_rx_ = now();
+}
+
+// An unsolicited message: a heartbeat run ("Пульс") or a scheduled task's result
+// landed in a chat while the cube sat idle. The phone sends the text with the
+// chat it belongs to, so the cube wakes, shows it, and remembers the chat: the
+// answer the owner speaks next is an answer to THAT chat, not to whatever was on
+// screen when the message arrived (dialog-controls.md).
+void App::h_notify(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  if (face_down_) reply_while_face_down_ = true;  // shown from the top on the turn-over
+  if (recording_unsent()) return;  // a recording on its way to Hermes is not interrupted
+  turn_takes_screen();
+  notify_chat_ = m["chat"].as_string();
+  notify_title_ = m["title"].as_string();
+  reply_ = m["text"].as_string();
+  reply_unread_ = true;
+  reply_final_ = true;
+  scroll_ = 0;  // read from the top
+  status_.clear();
+  last_turn_rx_ = now();
+  mode_ = Mode::Responding;  // the message is on screen already: not "thinking"
+  mode_since_ = now();
+  notify_shown_ = true;
+  set_hint_flash(notify_title_.empty() ? std::string(tr(i18n::Msg::CopotsNewMessage))
+                                      : tr(i18n::Msg::CopotsNewMessageFrom, {notify_title_}));
 }
 
 void App::request_sessions() {
@@ -1449,6 +1578,10 @@ void App::session_select(int row) {
   send(m);
   session_pending_ = true;
   session_sent_at_ = now();
+  // The owner picked a chat by hand: it is the one they mean to talk to, so the
+  // chat an unsolicited message came from no longer claims the next utterance.
+  notify_chat_.clear();
+  notify_title_.clear();
   set_hint_flash(tr(i18n::Msg::CopotsSwitchSent));
 }
 
@@ -1464,6 +1597,9 @@ void App::copots_session_new() {
   // A new chat ends the wait for an older pick's confirmation: whatever the phone
   // does with the pending switch, the next turn belongs to the fresh chat.
   session_pending_ = false;
+  notify_chat_.clear();
+  notify_title_.clear();
+  notify_shown_ = false;
   // The old chat's last reply stays the old chat's: the new one starts blank,
   // and nothing records and nothing is sent to the agent (dialog-controls.md).
   reply_.clear();
@@ -1482,6 +1618,7 @@ void App::h_reply_delta(const json::Value& m) {
   reply_unread_ = true;
   scroll_ = -1;
   last_turn_rx_ = now();
+  work_kind_ = 0;  // the answer is arriving: the work is done
   if (mode_ != Mode::Responding) {
     mode_ = Mode::Responding;
     mode_since_ = now();
@@ -1505,6 +1642,7 @@ void App::h_reply(const json::Value& m) {
   scroll_ = 0;  // a finished reply is read from the top
   page_at_ = now() + page_dwell_ms();
   status_.clear();
+  work_kind_ = 0;  // the answer is here: the work is done
   mode_ = Mode::Responding;
   mode_since_ = now();
 }
@@ -2319,6 +2457,22 @@ void App::start_listening(bool hands_free) {
   vc.sample_rate = profile_.mic_rate;
   vc.min_threshold = profile_.vad_min_rms;  // the board's microphone level
   vad_.reset(vc);
+  // A message that arrived from another chat (a heartbeat run, a scheduled
+  // task's result) makes the next utterance an answer to THAT chat: the phone
+  // is told to open it before the recording starts, or the reply would land in
+  // whatever chat happened to be on screen (dialog-controls.md). The phone's
+  // sessions snapshot is refreshed right before it sends a notify, so the token
+  // below belongs to the list the phone itself just published.
+  if (profile_.copots && !notify_chat_.empty() && !session_is_active(notify_chat_)) {
+    json::Value pick = proto::message("session");
+    pick.set("id", notify_chat_);
+    send(pick);
+    session_pending_ = true;
+    session_sent_at_ = now();
+  }
+  notify_chat_.clear();
+  notify_title_.clear();
+  notify_shown_ = false;
   rec_on_ = rec_.ready();
   rec_.clear();
   rec_done_ = rec_deadline_ = false;
@@ -3260,6 +3414,14 @@ void App::update_model() {
   m.scroll = scroll_;
   m.level = level_;
   m.speaking = speaking();
+  // What he mimes while the request runs: the tool the phone named, THINK for a
+  // turn whose tools it has not named (the honest default), nothing otherwise.
+  // The bound covers a phone that went quiet mid-turn.
+  m.work = 0;
+  if (profile_.copots && mode_ == Mode::Thinking) {
+    const bool live = work_kind_ != 0 && now() < work_until_;
+    m.work = live ? work_kind_ : 1;
+  }
   m.color_test = false;
   m.settings_hold = settings_hold_live();
   m.timer_permille = timer_permille();

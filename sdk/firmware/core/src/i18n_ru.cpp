@@ -299,6 +299,8 @@ const Entry kRussian[] = {
     {Msg::CopotsNewChatSent, "Запрошен новый чат"},
     {Msg::CopotsYou, "Я"},
     {Msg::CopotsBot, "Бот"},
+    {Msg::CopotsNewMessage, "Новое сообщение"},
+    {Msg::CopotsNewMessageFrom, "Новое сообщение · {0}"},
     {Msg::DashStatus, "Статус"},
     {Msg::NWaiting, "{0} ждут"},
     {Msg::NBusy, "{0} заняты"},

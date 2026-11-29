@@ -323,6 +323,8 @@ namespace hg::i18n {
   X(CopotsNewChatSent,      "New chat requested") \
   X(CopotsYou,              "You") \
   X(CopotsBot,              "Bot") \
+  X(CopotsNewMessage,       "New message") \
+  X(CopotsNewMessageFrom,   "New message · {0}") \
   X(DashStatus,             "Status") \
   X(NWaiting,               "{0} waiting") \
   X(NBusy,                  "{0} busy") \

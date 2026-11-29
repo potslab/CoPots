@@ -132,6 +132,27 @@ namespace Potsy {
     void wanderNow(int8_t dir);
     // A percentage on every duration of his. See setTempo() in potsy.cpp.
     void setTempo(uint8_t pct);
+
+    // The work he mimes while a request runs: 0 = none (the idle roll owns
+    // him), 1..COUNT-1 = one of the pools below. The pool is chosen by what
+    // the agent is doing -- a search, the calendar, a document -- so the
+    // animation reads as the task instead of as random fidgeting. While a
+    // pool is set the idle roll stands down, and he says nothing: the reply
+    // itself is on the caption below him.
+    //
+    //   1 THINK      the generic "the model is thinking" set
+    //   2 WEB        searching and reading the web
+    //   3 CALENDAR   the calendar, reminders, scheduled tasks
+    //   4 CONTACTS   contacts, messages, calls
+    //   5 DOCS       documents, notes, files
+    //   6 MEDIA      images, video, audio
+    //   7 CODE       code, the shell, the terminal
+    //   8 MEMORY     memory, the vault, saved facts
+    void setWork(uint8_t kind);
+
+    // A pose of the emote vocabulary held for `ms`, chosen from outside.
+    // VisitPose is declared below; this is the port's own entry point to it.
+    void performPose(uint32_t now, uint32_t ms, uint8_t pose);
     void stopShowOff();
     bool showOffActive();
 

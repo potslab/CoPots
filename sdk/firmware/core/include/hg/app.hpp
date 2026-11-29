@@ -406,6 +406,19 @@ class App {
   // the list of the phone's recent chats and its history reply.
   void h_sessions(const json::Value& m);
   void h_history(const json::Value& m);
+  // What the agent is doing right now, for the character's work pool: the tool
+  // it is running ({"type":"tool","name":"web_search"}), or a status/filler
+  // line naming it. Both map to one of the Potsy work kinds below; the pool
+  // plays while the turn is thinking and the idle roll stands down.
+  void h_tool(const json::Value& m);
+  void h_filler(const json::Value& m);
+  // Maps a tool name or a status phrase to a work kind (0 = none).
+  int8_t work_kind_for(std::string_view name) const;
+  // An unsolicited message from the phone: a heartbeat run ("Пульс") or a
+  // scheduled task's result landed in a chat while the cube was idle. The cube
+  // wakes, shows the text and remembers the chat, so the next utterance goes
+  // there even if the owner was looking at another one.
+  void h_notify(const json::Value& m);
   void h_reply_delta(const json::Value& m);
   void h_reply(const json::Value& m);
   void h_audio_start(const json::Value& m);
@@ -938,6 +951,22 @@ class App {
   bool sessions_live_ = false;    // the snapshot belongs to the open link
   bool session_pending_ = false;  // a pick is on the wire, not confirmed by history yet
   uint32_t session_sent_at_ = 0;
+  // The chat an unsolicited message came from (a heartbeat run, a scheduled
+  // task's result): the next utterance is an answer to THAT chat, so the phone
+  // is switched to it before the recording starts. Empty when the message on
+  // screen is the open chat's own or nothing has arrived.
+  std::string notify_chat_;
+  std::string notify_title_;
+  // The text on screen right now came from such a message: the turn that
+  // follows speaks the same words, so its turn.start must not blank it.
+  bool notify_shown_ = false;
+  // True when the snapshot's chat with this token is the one the phone has open.
+  bool session_is_active(const std::string& token) const;
+  // The work the character mimes while a request runs (see h_tool): 0 = none.
+  // `work_until_` bounds it, so a phone that goes quiet mid-turn does not leave
+  // him miming a search forever.
+  int8_t work_kind_ = 0;
+  uint32_t work_until_ = 0;
   // The dashboard rows as drawn: what the host sent, plus a row for every offered bot that has
   // none — so the buttons can always reach every bot, even a host that tags no rows (an older
   // plugin). `dash_cursor_` indexes THIS list.
