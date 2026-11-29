@@ -5,7 +5,7 @@
 namespace hg::mascot {
 namespace {
 
-constexpr int kSizes[] = {96, 144};  // the mascot's, as mascot_data.cpp lists them (64px and 192px dropped for flash)
+constexpr int kSizes[] = {64, 96, 144, 192};  // the mascot's, as mascot_data.cpp lists them
 constexpr size_t kAnchorBytes = 10 * 2;
 
 size_t frame_bytes(int size) { return static_cast<size_t>((size + 7) / 8) * static_cast<size_t>(size); }

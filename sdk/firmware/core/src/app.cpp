@@ -1233,6 +1233,19 @@ bool App::show_reply_text() {
   return true;
 }
 
+bool App::show_last_reply() {
+  if (reply_.empty()) return false;
+  if (model_.screen == Screen::Ready) {
+    // The mascot came back after the reply's linger: the held key brings the text back from its top.
+    reply_until_ = now() + kReplyLingerMs;
+    scroll_ = 0;
+    page_at_ = now() + page_dwell_ms();
+    update_model();
+    return true;
+  }
+  return show_reply_text();
+}
+
 int App::profile_row_hit(int x, int y) const { return ui_ ? ui_->profile_row_hit(model_, x, y) : -1; }
 
 void App::profile_tap(int x, int y) {
@@ -2347,11 +2360,18 @@ void App::on_button(Button button, bool pressed, bool touch) {
       } else if (prompt_showing()) {
         if (prompt_armed(cancel_down_at_)) answer_prompt(false);
       } else if (mode_ == Mode::Listening) cancel_listening("cancelled");
+      else if (mode_ == Mode::Thinking && rec_on_ && !rec_live_) {
+        // A recording the link could not take is still held for a later stream: the press throws
+        // it away, so it is never sent as someone else's turn.
+        cancel_listening("cancelled");
+      }
       else if (overlay_ == Overlay::Dashboard && !dash_targets().empty()) {
         // On the list of bots the short press walks the cursor and the hold closes, so a board
         // whose only spare key is this one still reaches every bot (mirrors the settings menu,
-        // which also moves on this key). Without another bot there is nothing to walk: close.
-        if (now() - cancel_down_at_ < kDashboardCloseHoldMs) dash_cursor_step(+1);
+        // which also moves on this key). A touch swipe down is the leave gesture the screen
+        // documents: it closes, and so does the hold. Without another bot there is nothing to
+        // walk: close.
+        if (!touch && now() - cancel_down_at_ < kDashboardCloseHoldMs) dash_cursor_step(+1);
         else dismiss_overlay();
       } else if (overlay_ != Overlay::None) dismiss_overlay();
       else if (mode_ == Mode::Thinking || mode_ == Mode::Responding) {
@@ -2407,7 +2427,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
           }
           else {
             page_at_ = now() + kManualScrollPauseMs;
-            (void)show_reply_text();
+            (void)show_last_reply();
           }
           return;
         }
@@ -3684,7 +3704,9 @@ void App::update_model() {
     for (size_t i = 0; i < agent_profiles_.size(); ++i) {
       const AgentProfile& p = agent_profiles_[i];
       const bool current = p.id == agent_profile_;
-      const bool cursor = static_cast<int>(i) == profile_cursor_;
+      // The cursor is the button boards' pointer; a touch grid is picked by tapping a row, so the
+      // current profile keeps its ring instead of wearing the cursor.
+      const bool cursor = !profile_.touch_screen && static_cast<int>(i) == profile_cursor_;
       m.dash.push_back({p.name, p.id, cursor ? DashRow::Tone::Busy : current ? DashRow::Tone::Waiting : DashRow::Tone::Dim, false, {}});
       // The icon: the face the device holds for the current profile, the mascot for the default
       // one (which wears it when it has no face of its own); an initial for the rest.
@@ -3693,7 +3715,7 @@ void App::update_model() {
     }
     // The last cell opens Settings: it pages like a profile, and is never the current one.
     m.settings_row = static_cast<int16_t>(m.dash.size());
-    const bool settings_cursor = static_cast<int>(agent_profiles_.size()) == profile_cursor_;
+    const bool settings_cursor = !profile_.touch_screen && static_cast<int>(agent_profiles_.size()) == profile_cursor_;
     m.dash.push_back({tr(Msg::Settings), std::string(), settings_cursor ? DashRow::Tone::Busy : DashRow::Tone::Dim, false, {}});
     m.hint = tr(Msg::ProfileListHint);
     if (thumb_px_) {  // the profiles' own faces, where Hermes sent them

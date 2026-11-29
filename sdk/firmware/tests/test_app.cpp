@@ -310,7 +310,7 @@ struct Rig {
            (paired ? "true" : "false") + "}");
   }
 
-  // Like bring_online, against a server that offers two Hermes profiles.
+  // Like bring_online, against a server that offers two agent profiles.
   void bring_online_with_profiles(bool paired = true, const std::string& current = "default") {
     app.begin();
     app.on_network(true, "test-wifi");
@@ -319,7 +319,7 @@ struct Rig {
     server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
     server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
            (paired ? "true" : "false") + R"(,"profile":")" + current +
-           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"(","profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   }
 };
 
@@ -1265,13 +1265,18 @@ namespace {
 constexpr const char* kLongReply =
     "The forecast for today is sunny with a light breeze, and tomorrow brings rain in the afternoon.";
 
-// While it speaks the reply is on screen in full: the mascot's sprites start at
-// 96 px, so a two-line caption under him leaves no room on any panel, and the
-// reply takes the text layout instead.
-void check_reply_shown(const hg::UiModel& m, const std::string& reply) {
-  CHECK(m.screen == hg::Screen::Responding);
-  CHECK(!m.hero);
-  CHECK_EQ(m.body, reply);
+// The caption under the talking face: two lines, the reply's latest, in order.
+void check_latest_lines(const hg::UiModel& m, const std::string& reply) {
+  CHECK(m.hero);
+  CHECK_EQ(int(m.caption_lines), 2);
+  const size_t nl = m.detail.find('\n');
+  CHECK(nl != std::string::npos);
+  if (nl == std::string::npos) return;
+  const std::string first = m.detail.substr(0, nl), second = m.detail.substr(nl + 1);
+  CHECK(!first.empty() && !second.empty());
+  const std::string tail = first + " " + second;
+  CHECK(reply.size() > tail.size());  // not the whole reply
+  if (reply.size() > tail.size()) CHECK_EQ(reply.substr(reply.size() - tail.size()), tail);
 }
 
 std::string reply_msg(const char* type, const char* turn, const char* text) {
@@ -1280,7 +1285,7 @@ std::string reply_msg(const char* type, const char* turn, const char* text) {
 
 }  // namespace
 
-TEST("app: text, then speech: the reply reads while it speaks, and stays when the speech ends") {
+TEST("app: text, then speech: the face talks over the reply's latest lines, and the text shows when it ends") {
   Rig r;
   r.bring_online(true);
   r.server(R"({"type":"turn.start","turn":"t"})");
@@ -1291,7 +1296,7 @@ TEST("app: text, then speech: the reply reads while it speaks, and stays when th
   CHECK_EQ(r.app.model().detail, std::string("It is"));
   CHECK_EQ(int(r.app.model().caption_lines), 2);
   r.server(reply_msg("reply", "t", kLongReply));
-  check_reply_shown(r.app.model(), kLongReply);
+  check_latest_lines(r.app.model(), kLongReply);
   r.server(R"({"type":"audio.end","stream":2})");
   r.advance(100);
   CHECK(r.app.screen() == hg::Screen::Responding && !r.app.model().hero);
@@ -1302,18 +1307,18 @@ TEST("app: text, then speech: the reply reads while it speaks, and stays when th
   CHECK_EQ(r.app.model().body, std::string(kLongReply));
 }
 
-TEST("app: speech, then text: the reply reads from its first words and stays after the speech") {
+TEST("app: speech, then text: the face talks from the start, and the text shows when the speech ends") {
   Rig r;
   r.bring_online(true);
   r.server(R"({"type":"turn.start","turn":"t"})");
   r.server(R"({"type":"audio.start","stream":2,"rate":16000,"format":"pcm16"})");
   CHECK(r.app.screen() == hg::Screen::Responding && r.app.model().hero);
   r.server(reply_msg("reply.delta", "t", kLongReply));
-  check_reply_shown(r.app.model(), kLongReply);
+  check_latest_lines(r.app.model(), kLongReply);
   r.server(reply_msg("reply", "t", kLongReply));
   r.server(R"({"type":"turn.end","turn":"t","outcome":"success"})");
   r.advance(200);
-  check_reply_shown(r.app.model(), kLongReply);  // the turn is over, the speech is not
+  check_latest_lines(r.app.model(), kLongReply);  // the turn is over, the speech is not
   r.server(R"({"type":"audio.end","stream":2})");
   r.advance(200);
   CHECK(r.app.screen() == hg::Screen::Ready && !r.app.model().hero);
@@ -1338,7 +1343,7 @@ TEST("app: a tap or a scroll during speech shows the whole text, and the speech 
   r.server(R"({"type":"turn.start","turn":"t"})");
   r.server(reply_msg("reply", "t", kLongReply));
   r.server(R"({"type":"audio.start","stream":2,"rate":16000,"format":"pcm16"})");
-  check_reply_shown(r.app.model(), kLongReply);
+  check_latest_lines(r.app.model(), kLongReply);
   touch.update(true, 160, 120, r.fake.clock);
   touch.update(false, 0, 0, r.fake.clock + 30);
   CHECK(r.app.screen() == hg::Screen::Responding && !r.app.model().hero);
@@ -1352,14 +1357,14 @@ TEST("app: a tap or a scroll during speech shows the whole text, and the speech 
   r.server(R"({"type":"turn.start","turn":"t2"})");
   r.server(reply_msg("reply", "t2", kLongReply));
   r.server(R"({"type":"audio.start","stream":3,"rate":16000,"format":"pcm16"})");
-  check_reply_shown(r.app.model(), kLongReply);
+  check_latest_lines(r.app.model(), kLongReply);
 
   // On a board with buttons, UP or DOWN shows the text from where it is, without scrolling it yet.
   Rig b;
   b.bring_online(true);
   b.server(reply_msg("reply", "", kLongReply));
   b.server(R"({"type":"audio.start","stream":2,"rate":16000,"format":"pcm16"})");
-  check_reply_shown(b.app.model(), kLongReply);
+  check_latest_lines(b.app.model(), kLongReply);
   const int scroll = b.app.model().scroll;
   b.app.on_button(hg::Button::Down, true);
   b.app.on_button(hg::Button::Down, false);
@@ -1638,25 +1643,37 @@ TEST("app: hero animation redraws only a slice of the screen") {
   CHECK(rows / flushes < 60);
 }
 
-TEST("app: holding CANCEL starts a new session; a short press still cancels") {
-  Rig r;
-  r.bring_online(true);
+TEST("app: on a turn a short CANCEL sends nothing, and the hold stops the turn") {
+  Rig r(Rig::touch_profile());
+  r.bring_online_with_profiles();
   r.server(R"({"type":"turn.start","turn":"t1"})");
   CHECK(r.app.screen() == hg::Screen::Thinking);
   r.app.on_button(hg::Button::Cancel, true);
   r.advance(200);
   r.app.on_button(hg::Button::Cancel, false);
-  CHECK(r.fake.last("cancel") != nullptr);
+  CHECK(r.fake.last("cancel") == nullptr);  // a short press never discards the answer
   CHECK(r.fake.last("session.new") == nullptr);
+  CHECK(r.app.screen() == hg::Screen::Thinking);
 
-  r.fake.sent.clear();
   r.app.on_button(hg::Button::Cancel, true);
-  r.advance(1000);
+  r.advance(500);
+  CHECK_EQ(r.app.model().hint, std::string("Swipe down to stop"));  // the hold will stop it
+  r.advance(400);  // past the stop hold
+  CHECK(r.fake.last("cancel") != nullptr);
+  CHECK(r.fake.last("session.new") == nullptr);  // one hold, one effect: not yet a new chat
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK(r.fake.last("cancel") != nullptr);  // the release does not send a second one
+}
+
+TEST("app: off a turn, a long CANCEL hold counts down and starts a new session") {
+  Rig r;
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(700);
   CHECK(r.app.model().hint.find("New session in") == 0);  // countdown while holding
   CHECK(r.fake.last("session.new") == nullptr);
-  r.advance(1200);
+  r.advance(1400);
   CHECK(r.fake.last("session.new") != nullptr);  // fires without waiting for release
-  CHECK(r.app.screen() == hg::Screen::Thinking);
   r.app.on_button(hg::Button::Cancel, false);
   CHECK(r.fake.last("cancel") == nullptr);  // the release does not also cancel
 }
@@ -1829,9 +1846,9 @@ TEST("app: long replies page themselves; UP/DOWN pauses the paging") {
 
   r.server(R"({"type":"ping","ts":1})");  // keep the heartbeat alive through the long waits
   int before = r.app.model().scroll;
-  r.app.on_button(hg::Button::Up, true);
+  r.app.on_button(hg::Button::Down, true);  // UP is the menu key on this build; DOWN pages on
   int manual = r.app.model().scroll;
-  CHECK(manual < before);
+  CHECK(manual > before);
   r.advance(12000);
   CHECK_EQ(r.app.model().scroll, manual);  // paused after a manual scroll
   CHECK(!r.app.model().hero);              // and the reply is still on screen
@@ -5461,7 +5478,12 @@ TEST("profiles: settings ask Hermes for the next profile and keep what it confir
   CHECK(r.app.open_settings());
   CHECK(find_setting(r, "Pots profile"));
   CHECK(r.app.model().body.find("Pots") != std::string::npos);
-  r.app.console("talk");
+  r.app.console("talk");  // the row opens the grid, as a quick press of UP does
+  r.app.console("release");
+  CHECK(r.app.profile_picker_open());
+  r.app.on_button(hg::Button::Down, true);  // the cursor to the next profile
+  r.app.on_button(hg::Button::Down, false);
+  r.app.console("talk");  // TALK asks Hermes for it
   r.app.console("release");
   const Value* select = r.fake.last("profile.select");
   CHECK(select != nullptr);
@@ -5469,7 +5491,8 @@ TEST("profiles: settings ask Hermes for the next profile and keep what it confir
   CHECK(r.fake.kv.count("profile") == 0);  // nothing changes until Hermes confirms
   r.server(R"({"type":"profile","profile":"ops"})");
   CHECK_EQ(r.fake.kv["profile"], std::string("ops"));
-  CHECK(r.app.model().body.find("Ops") != std::string::npos);
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));  // the greeting names it
+  CHECK(r.app.model().detail.find("Ops") != std::string::npos);   // and the notice says so
   r.server(R"({"type":"profile","profile":"ops","error":"busy"})");  // a refusal keeps the current one
   CHECK_EQ(r.app.agent_profile(), std::string("ops"));
 
@@ -5693,7 +5716,8 @@ TEST("profiles: buttons show Change in Settings, tap-to-talk the swipe; one prof
   buttons.bring_online_with_profiles();
   CHECK_EQ(buttons.app.model().detail, std::string("Change in Settings"));
   CHECK(!buttons.app.model().name_target);
-  CHECK(!buttons.app.open_profile_picker());  // the settings item steps through profiles instead
+  CHECK(buttons.app.open_profile_picker());  // the row opens the grid, as UP does
+  CHECK(buttons.app.profile_picker_open());
 
   Rig tap(Rig::touch_profile());
   tap.bring_online_with_profiles();
@@ -5789,7 +5813,7 @@ TEST("profiles: no answer to a switch reconnects, and the welcome says which pro
   r.app.on_transport_open();
   r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
   r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,"profile":"ops",)"
-           R"("profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"("profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   CHECK_EQ(r.app.agent_profile(), std::string("ops"));  // the switch had happened after all
   CHECK(r.app.open_profile_picker());
 }
@@ -6476,7 +6500,7 @@ TEST("faces: a reconnect keeps the face only when the welcome names it") {
     const std::string held = hello ? (*hello)["face"].as_string() : "";
     r.server(R"({"type":"challenge","nonce":"bjI=","enrolled":true})");
     r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,)" + named +
-             R"("profile":"ops","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+             R"("profile":"ops","profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
     return held;
   };
   r.server(face_message("ops", "a1"));
@@ -6506,7 +6530,7 @@ TEST("faces: another profile shows the mascot until its own face arrives") {
   r.app.on_transport_open();
   r.server(R"({"type":"challenge","nonce":"bjI=","enrolled":true})");
   r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,"profile":"ops",)"
-           R"("profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"("profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
   CHECK(r.app.model().face == nullptr);
 }
 
@@ -7155,6 +7179,7 @@ TEST("clock: it gives way to whatever needs the screen, and comes back after a n
   CHECK(!r.app.clock_showing());
   CHECK_EQ(r.fake.brightness, 100);
   r.app.on_button(hg::Button::Cancel, true);
+  r.advance(900);  // the hold stops the turn; a short press no longer does
   r.app.on_button(hg::Button::Cancel, false);  // cancelled: a hint flashes
   r.advance(2000);
   CHECK(r.app.screen() == hg::Screen::Ready);
@@ -8511,7 +8536,7 @@ TEST("settings list: a slider opens on the first tap, then a tap or a drag on it
 
 TEST("settings list: a value cut short on its row keeps its full text in the description") {
   FakeHal display;
-  display.make_panel(240, 135);
+  display.make_panel(128, 128);  // narrow: the long value is cut on the row
   hg::Ui ui(display);
   const auto selected_h = [&](const std::string& value) {
     hg::UiModel m;
@@ -9296,7 +9321,9 @@ TEST("recording buffer: a new session drops a recording still uploading") {
   CHECK(r.fake.last("session.new") != nullptr);
   const Value* cancel = r.fake.last("audio.cancel");
   CHECK(cancel && (*cancel)["stream"].as_int() == stream);
-  CHECK(cancel && (*cancel)["reason"].as_string() == "new session");
+  // The hold stops the turn first (at kStopTurnHoldMs), and that is what drops the upload;
+  // the new chat that follows has nothing left to drop.
+  CHECK(cancel && (*cancel)["reason"].as_string() == "cancelled");
   const size_t before = r.fake.sent_binary.size();
   r.fake.refuse_binary = false;
   r.advance(500);
@@ -10380,8 +10407,8 @@ TEST("widgets: a reply on screen keeps DOWN for scrolling; talking, a question o
   CHECK(!r.app.widgets_open());
   r.advance(21000);  // the text gave way to the mascot
   CHECK(r.app.model().hero);
-  press(r, hg::Button::Up);
-  CHECK(!r.app.model().hero);  // UP brings the last reply back, as before
+  hold_up(r);
+  CHECK(!r.app.model().hero);  // a held UP brings the last reply back
   r.server(R"({"type":"ping"})");
   r.advance(21000);
   press(r, hg::Button::Down);
@@ -11029,10 +11056,11 @@ TEST("interpret: the owner's last reply and card are gone when the mode starts; 
   CHECK_EQ(r.app.model().headline, std::string("ES > EN"));
   CHECK_EQ(r.app.model().body, std::string(""));
   CHECK_EQ(r.app.model().detail, std::string("Interpreter"));
-  r.app.on_button(hg::Button::Up, true);  // and UP has no last reply to bring back
-  r.app.on_button(hg::Button::Up, false);
+  // A held UP brings the last reply back — and the mode left none to bring: the mascot stays.
+  hold_up(r);
   CHECK(r.app.model().hero);
   CHECK_EQ(r.app.model().body, std::string(""));
+  r.app.close_settings();  // the release opened the menu, as a tap on UP does
 
   // A translation is the mode's own: the label update that follows it leaves it up.
   r.server(R"({"type":"turn.start","turn":"a1"})");
@@ -11077,4 +11105,19 @@ TEST("interpret: an owner's notice and working-state phrase are gone when the mo
   r.advance(20);
   CHECK(r.app.model().detail.find("bank") == std::string::npos);
   CHECK(r.app.model().body.find("bank") == std::string::npos);
+}
+
+
+TEST("zz dbg interpret") {
+  Rig r;
+  r.bring_online(true);
+  auto st=[&](const char*t){std::printf("  %-10s screen=%d hero=%d head=[%s] body=[%s] detail=[%s]\n",t,int(r.app.screen()),int(r.app.model().hero),r.app.model().headline.c_str(),r.app.model().body.substr(0,30).c_str(),r.app.model().detail.substr(0,30).c_str());};
+  st("boot");
+  r.server(R"({"type":"turn.start","turn":"t"})"); st("turn.start");
+  r.server(R"({"type":"transcript","text":"what did the bank say"})"); st("transcript");
+  r.server(R"({"type":"reply","turn":"t","text":"The loan was approved."})"); st("reply");
+  r.server(R"({"type":"turn.end","turn":"t","outcome":"success"})"); st("turn.end");
+  r.advance(200); st("adv200");
+  r.server(R"({"type":"interpret","on":true,"label":"ES > EN"})"); st("interpret");
+  r.advance(20); st("adv20");
 }

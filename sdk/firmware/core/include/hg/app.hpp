@@ -534,6 +534,8 @@ class App {
   void cancel_turn();
   bool known_setting(std::string_view key) const;
   std::string wifi_command(std::string_view args);
+  // A held key on the Ready screen brings the last reply back, from its first page.
+  bool show_last_reply();
   void start_new_session();
   // The copots variants (docs/copots/dialog-controls.md): a long VOL+ asks the
   // phone for a fresh chat — one TEXT, no recording, no turn; the list opens on
