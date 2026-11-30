@@ -682,6 +682,9 @@ class App {
   // A profile.select awaiting Hermes's answer; one at a time (empty: none).
   std::string profile_pending_;
   uint32_t profile_pending_at_ = 0;
+  // The menu was asked for before the phone had named any agent: the grid opens
+  // by itself as soon as the roster lands, so the first press is not swallowed.
+  bool profile_open_pending_ = false;
   int profile_page_ = 0;  // first profile on the grid's page
   uint8_t profile_grid_ = 9;  // the `profile_grid` setting: profiles per page (4, 6, 9 or 16)
   // `language` is auto: follow the language Hermes sends in `welcome` (English until it does).

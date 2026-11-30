@@ -860,6 +860,12 @@ void App::set_agent_roster(const json::Value& profiles) {
 void App::h_profiles(const json::Value& m) {
   if (phase_ != Phase::Online || !m["profiles"].is_array()) return;
   set_agent_roster(m["profiles"]);
+  if (profile_open_pending_) {
+    // The menu was pressed before the phone named anyone: open it now, the way
+    // the press would have.
+    profile_open_pending_ = false;
+    if (open_profile_picker()) return;
+  }
   if (profile_picker_open()) {
     // Same threshold as can_switch_profile(): a copots grid stays open with one
     // agent, because its Settings cell is half the reason it exists.
@@ -1139,11 +1145,15 @@ bool App::open_profile_picker() {
   if (!can_switch_profile()) {
     // A copots device knows no roster until the phone offers one: ask for it, so
     // the menu is one press away even on a link that was up before the app had
-    // any agents to name.
-    if (profile_.copots && paired_ && phase_ == Phase::Online && agent_profiles_.empty())
+    // any agents to name. The press is remembered, not dropped: the grid opens
+    // on its own when the roster lands (h_profiles).
+    if (profile_.copots && paired_ && phase_ == Phase::Online && agent_profiles_.empty()) {
+      profile_open_pending_ = true;
       send(proto::message("profiles"));
+    }
     return false;
   }
+  profile_open_pending_ = false;
   if (settings_open()) close_settings();
   overlay_ = Overlay::Profiles;
   overlay_until_ = 0;
