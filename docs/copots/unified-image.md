@@ -33,10 +33,10 @@ pio run -e xiaozhi-cube-154   SUCCESS, RAM 22.3 %, Flash 74.1 %
 
 | Файл | Размер | sha256 |
 |---|---|---|
-| `firmware.bin` | 1 505 216 | `ef4ed2f96fabf447c258e29e89a8e3dcb90ca8009dcbec2e77b5e59e4702eb18` |
+| `firmware.bin` | 1 505 184 | `46b6cb421f4f1ae3c59177f72d88320b7e571e2c1bb841fb99ba65f7194633da` |
 | `bootloader.bin` | 21 232 | `7373ee3ceba200c58313caff17dad6a6c176c79b62e4f968ca24af257ded3646` |
 | `partitions.bin` | 3 072 | `f8d64328c1726200064bd950190c7840716125866ca77a075c6e49030f726c92` |
-| merged (0x0) | 1 636 288 | `72ecaf5e6f699688fb6164ee6483e2c2e4c537e77a725bfc6f8e54c5dcfbcbbf` |
+| merged (0x0) | 1 636 256 | `40dcbeadcaa4682f9a221c00ed19a2dd4a3bedfb8259f069857ea29e760be89b` |
 
 Раскладка merged: `0x0` bootloader, `0x8000` partitions, `0x20000` app (ota_0).
 `otadata` (0xf000) не пишется — пустая otadata выбирает `ota_0`.
@@ -52,8 +52,12 @@ cd sdk/firmware/esp32 && pio run -e xiaozhi-cube-154 -t upload
 Или одним merged-файлом:
 
 ```
-esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash 0x0 CoPots-unified-2026-11-29.bin
+esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash 0x0 CoPots-unified-2026-11-30.bin
 ```
+
+Прошито 2026-11-30 на кубик `30:ed:a0:c6:ad:9c`: `Hash of data verified`, app 1470 KB в
+`ota_0`, 26 % свободно. `status` после прошивки: `name Pots`, `firmware 0.7.1`,
+`screen offline`, `paired false`.
 
 ## Что проверить на кубике после прошивки
 
