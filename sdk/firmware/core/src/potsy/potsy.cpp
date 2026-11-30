@@ -602,8 +602,11 @@ static const WorkStep POOL_DOCS[]     = {{(uint8_t)VisitPose::PULL, 1500},    //
 static const WorkStep POOL_MEDIA[]    = {{(uint8_t)VisitPose::SELFIE, 1600},  // framing the shot
                                          {(uint8_t)VisitPose::WIGGLE, 1300},  // posing
                                          {(uint8_t)VisitPose::HOWL, 1300}};   // the voice take
-static const WorkStep POOL_CODE[]     = {{(uint8_t)VisitPose::GRR, 1300},     // it does not build
-                                         {(uint8_t)VisitPose::CROUCH, 1600},  // head down at the keys
+// GRR (fists clenched and shaking) used to open this pool: the owner read it as
+// the character getting angry at the build, which is not what a working agent
+// should look like. Code is now all effort, no temper.
+static const WorkStep POOL_CODE[]     = {{(uint8_t)VisitPose::CROUCH, 1600},  // head down at the keys
+                                         {(uint8_t)VisitPose::POINT, 1400},   // that line there
                                          {(uint8_t)VisitPose::PUMP, 1100}};   // it builds
 static const WorkStep POOL_MEMORY[]   = {{(uint8_t)VisitPose::FIST, 1200},    // got it
                                          {(uint8_t)VisitPose::POINT, 1400},   // that one, I know that one
