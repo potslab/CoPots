@@ -979,7 +979,7 @@ CONFIG_PARTITION_TABLE_MD5=y
 # Defaults (overridable from the serial console)
 #
 # default:
-CONFIG_HG_DEFAULT_NAME="HerPots"
+CONFIG_HG_DEFAULT_NAME="Pots"
 # default:
 CONFIG_HG_DEFAULT_SERVER_URL=""
 # default:

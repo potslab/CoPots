@@ -40,7 +40,7 @@ enum class TalkMode : uint8_t {
 struct DeviceProfile {
   std::string board = "unknown";
   std::string firmware = "0.0.0";
-  std::string default_name = "Хер Потс";
+  std::string default_name = "Pots";
   std::string default_server_url;
   std::string default_access_token;
   uint32_t mic_rate = 16000;
