@@ -884,7 +884,17 @@ void App::h_profiles(const json::Value& m) {
 void App::h_profile(const json::Value& m) {
   const std::string& error = m["error"].as_string();
   const std::string& profile = m["profile"].as_string();
-  if (error.empty()) set_agent_profile(profile);  // a refusal changes nothing
+  if (error.empty()) {
+    set_agent_profile(profile);  // a refusal changes nothing
+    // The grid follows the pick: the cursor sits on the agent that now answers,
+    // so a switch made from the menu is visible without closing the menu.
+    if (profile_picker_open()) {
+      size_t cur = 0;
+      while (cur < agent_profiles_.size() && agent_profiles_[cur].id != agent_profile_) ++cur;
+      profile_cursor_ = static_cast<int16_t>(cur < agent_profiles_.size() ? cur : 0);
+      update_model();
+    }
+  }
   // Only the answer to a pending switch (its profile, or a refusal) ends the wait; a profile Pots
   // sends on its own, such as a reset to default, does not.
   if (!profile_pending_.empty() && error.empty() && profile != profile_pending_) return;
