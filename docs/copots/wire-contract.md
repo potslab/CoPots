@@ -178,6 +178,14 @@ diff apps/pots/composeApp/src/androidMain/kotlin/com/pusios/pots/companion/copho
 На телефоне bond — `SharedPreferences "cophone"`: `pair_key` (64 hex) + `phone_id` (12 hex),
 `paired = pairKeyHex.length == 64 && phoneIdHex.length == 12` (`CoPhonePrefs.kt:11-31`).
 
+**Перепривязка (решение CoPots, 2026-11-30).** Открытое окно привязки на кубике — это согласие
+владельца, поэтому REPLY с `phoneId`, отличным от забонденного, **принимается**: старый bond
+живёт до ACCEPT и заменяется только подтверждённым кодом (брошенный хендшейк его не трогает).
+Раньше такой REPLY ронял линк с `stranger's phoneId`, и телефон, переустановивший приложение
+(новый `phoneId`, тот же владелец), не мог привязаться вообще — выход был только `forget-key`
+по USB. Гейт сессии (`phone_id_ok`) по-прежнему закрыт для чужого `phoneId`: послабление
+касается только окна привязки, не живой сессии.
+
 ## 6. Аутентификация сессии
 
 | Шаг | Опкод | Payload | Кубик | Телефон |

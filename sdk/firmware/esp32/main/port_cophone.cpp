@@ -502,6 +502,8 @@ void CoPhoneLink::clear_bond() {
   storage_->erase("copots_pk");
   storage_->erase("copots_pid");
   memset(pair_key_, 0, sizeof(pair_key_));
+  memset(pend_key_, 0, sizeof(pend_key_));
+  have_pend_ = false;
   bonded_ = false;
 }
 
@@ -626,6 +628,8 @@ void CoPhoneLink::drop_link(const char* why) {
   auth_tries_ = 0;  // per leg; auth_fails_ deliberately survives: two legs in a
                     // row with a mismatched RESP mean a stale bond, not a glitch
   memset(eph_priv_, 0, sizeof(eph_priv_));
+  memset(pend_key_, 0, sizeof(pend_key_));  // the attempt dies with its leg
+  have_pend_ = false;
   text_fr_.reset();
   ctrl_fr_.reset();
   deadline_ms_ = 0;
@@ -912,23 +916,30 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
   }
   if (op == hg::copots::kPairReply && pairing_ && !sas_shown_ && n >= 38) {
     // REPLY = ephemPub32 || phoneId6. One-shot: the scalar is consumed here.
-    // Stable ID vs bond: a pairing attempt from ANOTHER phone while we hold a
-    // bond closes the input — the link drops and the existing bond stays
-    // (re-pairing goes through copots.forget, per the lead's round-3 rules).
+    //
+    // A different phoneId in an OPEN window is a re-bind, not an intruder. The
+    // window only ever opens from the device menu (or after the bond was
+    // already dropped for a failed auth), so its presence IS the user's consent
+    // — that is exactly what begin_session() promises: "pairing wins over a
+    // stored bond". Refusing here made a phone that reinstalled the app (new
+    // phoneId, same owner) unable to bind ever again: every leg ended on
+    // "stranger's phoneId" and the only way out was `forget-key` over USB.
+    // The old bond is not touched until ACCEPT proves the new code, and an
+    // abandoned handshake leaves it in place.
     if (bonded_ && memcmp(p + 33, phone_id_, sizeof(phone_id_)) != 0) {
-      ESP_LOGW(TAG, "pairing phoneId differs from the bond: link dropped, bond kept");
-      memset(eph_priv_, 0, sizeof(eph_priv_));
-      drop_link("stranger's phoneId");
-      return;
+      ESP_LOGW(TAG, "pairing phoneId %02x%02x%02x%02x%02x%02x replaces the bonded one on ACCEPT",
+               p[33], p[34], p[35], p[36], p[37], p[38]);
     }
-    memcpy(phone_id_, p + 33, 6);
-    if (!hg::copots::pair_derive(eph_priv_, p + 1, node_id_, phone_id_, pair_key_)) {
+    memcpy(pend_pid_, p + 33, sizeof(pend_pid_));
+    if (!hg::copots::pair_derive(eph_priv_, p + 1, node_id_, pend_pid_, pend_key_)) {
       memset(eph_priv_, 0, sizeof(eph_priv_));
+      have_pend_ = false;
       drop_link("bad ephemeral key");
       return;
     }
     memset(eph_priv_, 0, sizeof(eph_priv_));
-    const uint32_t sas = hg::copots::pair_sas(pair_key_);
+    have_pend_ = true;
+    const uint32_t sas = hg::copots::pair_sas(pend_key_);
     char code[7];
     snprintf(code, sizeof(code), "%06" PRIu32, sas);
     sas_shown_ = true;
@@ -939,10 +950,16 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
   if (op == hg::copots::kPairAccept && pairing_ && sas_shown_ && n == 16) {
     // ACCEPT = phoneId6 || code6 || hmac4 (wire-contract §5). The hmac proves
     // the code was typed from OUR SAS by the pairKey holder.
-    if (!hg::copots::pair_check_accept(pair_key_, node_id_, phone_id_, p + 1)) {
+    if (!have_pend_ || !hg::copots::pair_check_accept(pend_key_, node_id_, pend_pid_, p + 1)) {
       ESP_LOGW(TAG, "pairing confirm rejected (wrong code or hmac)");
       return;  // stay in the window: the user may type again
     }
+    // The pending attempt becomes the bond only now — a window that ends
+    // without ACCEPT leaves whatever was bonded before exactly as it was.
+    memcpy(pair_key_, pend_key_, sizeof(pair_key_));
+    memcpy(phone_id_, pend_pid_, sizeof(phone_id_));
+    memset(pend_key_, 0, sizeof(pend_key_));
+    have_pend_ = false;
     save_bond();
     pairing_ = false;
     const uint8_t ack[7] = {hg::copots::kPairAccept, phone_id_[0], phone_id_[1], phone_id_[2],

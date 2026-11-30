@@ -179,6 +179,12 @@ class CoPhoneLink final : public hg::copots::Link {
   uint8_t auth_tries_ = 0;       // CHAL retries on this link
   uint8_t auth_fails_ = 0;       // consecutive HMAC mismatches (2 → bond gone)
   uint8_t eph_priv_[32] = {0};   // pairing: wiped after the first REPLY
+  // The pairing attempt in flight: derived on REPLY, committed to the bond only
+  // by ACCEPT. An abandoned or refused handshake must not overwrite a live bond,
+  // and a phone that re-installs the app (new phoneId) re-binds through here.
+  uint8_t pend_key_[32] = {0};
+  uint8_t pend_pid_[6] = {0};
+  bool have_pend_ = false;
   bool sas_shown_ = false;
   hg::copots::Framer text_fr_ {hg::copots::Framer::kTextCap};
   hg::copots::Framer ctrl_fr_ {hg::copots::Framer::kCtrlCap};
