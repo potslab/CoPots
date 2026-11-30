@@ -395,6 +395,50 @@ TEST("font: every Latin-1 code point has its own glyph") {
   CHECK(!hg::font::drawable(0x0101));
 }
 
+// Replies from Pots are drawn raw: the model slips emoji and typographic symbols into a
+// sentence whatever the prompt says, and they used to land as a literal '?'.
+TEST("font: a character with no glyph folds to a stand-in the font can draw, or drops") {
+  CHECK(!hg::font::drawable(0x1F642));          // 🙂
+  CHECK_EQ(hg::font::fold(0x1F642), char32_t(0));  // dropped: no stand-in, and no '?'
+  CHECK_EQ(hg::font::fold(0x2022), char32_t(0x00B7));  // • → ·
+  CHECK_EQ(hg::font::fold(0x2713), char32_t('+'));     // ✓
+  CHECK_EQ(hg::font::fold(0x274C), char32_t('x'));     // ❌
+  CHECK_EQ(hg::font::fold(0x2605), char32_t('*'));     // ★
+  CHECK_EQ(hg::font::fold(0x2212), char32_t('-'));     // − the minus sign
+  CHECK_EQ(hg::font::fold(0x2015), char32_t('-'));     // ―
+  CHECK_EQ(hg::font::fold(0x2009), char32_t(' '));     // thin space
+  CHECK_EQ(hg::font::fold(0x2500), char32_t('-'));     // ─
+  CHECK_EQ(hg::font::fold(0x2030), char32_t('%'));     // ‰
+  CHECK_EQ(hg::font::fold(0x2190), char32_t('<'));     // ←
+  CHECK_EQ(hg::font::fold(0x2193), char32_t('v'));     // ↓
+  CHECK_EQ(hg::font::fold(0x20AC), char32_t(0x00A4));  // € → ¤, the font has no euro
+  // A character the font draws itself folds to itself, and a neighbour language's
+  // letter borrows the shape the font does have.
+  CHECK_EQ(hg::font::fold(0x2192), char32_t(0x2192));  // →
+  CHECK_EQ(hg::font::fold(0x0410), char32_t(0x0410));  // А
+  CHECK_EQ(hg::font::fold(0x0456), char32_t(0x0456));  // і → и
+  CHECK_EQ(hg::font::fold(0x0454), char32_t(0x0435));  // є → е
+  // Joiners and selectors take a column but draw nothing.
+  CHECK_EQ(hg::font::fold(0x200D), char32_t(0));
+  CHECK_EQ(hg::font::fold(0xFE0F), char32_t(0));
+  // Something nobody listed keeps the honest '?'.
+  CHECK_EQ(hg::font::fold(0x0E01), char32_t('?'));  // Thai ก
+}
+
+// The drawing itself: an emoji leaves a blank column, never a '?', and the text
+// after it lands where the font's own advance puts it.
+TEST("canvas: text with an emoji draws no '?' and keeps its columns") {
+  auto pixels = [](std::string_view s) {
+    BlankDisplay d(240, 240, true);
+    hg::Canvas c(d.fb.data(), 240, 240, false);
+    c.text(10, 10, s, 1, 0xFFFF);
+    return d.fb;
+  };
+  CHECK(pixels("ab\xF0\x9F\x99\x82") == pixels("ab "));   // 🙂 folded to nothing
+  CHECK(pixels("5\xE2\x88\x92" "5") == pixels("5-5"));     // −
+  CHECK(pixels("ok \xE2\x9C\x93") == pixels("ok +"));      // ✓
+}
+
 TEST("font: every Russian letter has its own glyph") {
   const std::string question(hg::font::glyph('?'));
   std::set<std::string> seen;

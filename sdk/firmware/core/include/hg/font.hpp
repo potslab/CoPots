@@ -38,6 +38,11 @@ bool drawable(char32_t code_point);
 int columns(char32_t code_point);
 // The 12x12 bitmap (18 bytes, row-major, MSB first), or nullptr if there is none.
 const uint8_t* cjk_glyph(char32_t code_point);
+// What a code point is drawn as when it has no glyph of its own: a stand-in the
+// font can draw (a bullet becomes '·', a check mark '+', a minus '-'), itself
+// when it has a glyph, 0 when it must not be drawn at all (emoji, joiners,
+// variation selectors), and '?' for anything unrecognised. font_fold.cpp.
+char32_t fold(char32_t code_point);
 // The code point at byte `i`, advancing `i` past it. A malformed or truncated
 // sequence reads as U+FFFD and advances one byte, so any input terminates.
 char32_t next(std::string_view s, size_t& i);

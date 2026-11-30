@@ -105,7 +105,7 @@ void Canvas::bitmap1(int x, int y, int w, int h, const uint8_t* bits, uint16_t c
 int Canvas::text(int x, int y, std::string_view s, int scale, uint16_t color) {
   if (scale < 1) scale = 1;
   for (size_t i = 0; i < s.size();) {
-    const char32_t cp = font::next(s, i);
+    char32_t cp = font::next(s, i);
     if (font::columns(cp) == 2) {
       // Wide characters are 12x12, filling the whole line pitch.
       if (const uint8_t* g = font::cjk_glyph(cp)) {
@@ -115,12 +115,30 @@ int Canvas::text(int x, int y, std::string_view s, int scale, uint16_t color) {
           }
         }
       } else {
-        text(x + 3 * scale, y, "?", scale, color);  // no glyph: a '?' centred in the two columns
+        // A wide code point the CJK font lacks: fold it, as the narrow path does.
+        const char32_t f = font::fold(cp);
+        if (f >= 0x20 && f < 0x7F) {
+          const char one[2] = {static_cast<char>(f), 0};
+          text(x + 3 * scale, y, one, scale, color);
+        } else if (f != 0) {
+          text(x + 3 * scale, y, "?", scale, color);  // no glyph: a '?' centred in the two columns
+        }
       }
       x += 2 * font::kCellWidth * scale;
       continue;
     }
+    // A code point the font has no glyph for is folded to a stand-in it can
+    // draw, or dropped (emoji, joiners). It used to be a literal '?' — the
+    // owner read a model's stray emoji as broken text (font_fold.cpp).
     const char* g = font::glyph(cp);
+    if (!font::drawable(cp)) {
+      const char32_t f = font::fold(cp);
+      if (f == 0) {
+        x += font::kCellWidth * scale;  // dropped: the column stays, nothing draws
+        continue;
+      }
+      g = font::glyph(f);
+    }
     const int y0 = y + font::kAsciiYOffset * scale;
     for (int row = 0; row < font::kGlyphHeight; ++row) {
       for (int col = 0; col < font::kGlyphWidth; ++col) {
