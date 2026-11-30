@@ -17,8 +17,9 @@ void set_storage(hg::Storage* store);
 // `talking` opens his mouth while audio plays. His speech bubble carries only
 // his own idle chatter; recognized requests and agent replies live in the
 // caption band below him, never in the bubble.
+// `listening` is the mic being open: he leans in and holds instead of idling.
 void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, bool talking,
-               int8_t work = 0);
+               int8_t work = 0, bool listening = false);
 
 // Paints the hero band's backdrop. Always true (it drew): DIGITAL is the
 // rain, the other values are their own animated scenes (the paint_* renderers

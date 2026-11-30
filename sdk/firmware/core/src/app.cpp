@@ -3516,6 +3516,7 @@ void App::update_model() {
   // turn whose tools it has not named (the honest default), nothing otherwise.
   // The bound covers a phone that went quiet mid-turn.
   m.work = 0;
+  m.listening = false;  // set again below while the mic is open
   if (profile_.copots && mode_ == Mode::Thinking) {
     const bool live = work_kind_ != 0 && now() < work_until_;
     m.work = live ? work_kind_ : 1;
@@ -3719,6 +3720,7 @@ void App::update_model() {
   } else if (mode_ == Mode::Listening) {
     m.screen = Screen::Listening;
     m.hero = true;
+    m.listening = true;  // Potsy leans in for as long as the mic is open
     m.headline = tr(Msg::Listening);
     if (!hands_free_)
       m.recording_seconds = static_cast<int16_t>((now() - mode_since_) / 1000);

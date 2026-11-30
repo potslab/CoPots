@@ -487,9 +487,12 @@ void setBubbleAbove(bool above);
     // portrait asks for more and stands them closer, arms overlapping.
     void setCompanyShare(float share);
 
-    // True while the OTHER one is the one talking. It buys a slow nod, which
-    // is the difference between a Potsy standing near a conversation and a
-    // Potsy in one. Cleared with setVisiting(false)'s caller.
+    // True while somebody else is talking: the other Potsy in a visit, or the
+    // owner holding the mic on this one. It buys a slow nod -- the difference
+    // between a Potsy standing near a conversation and a Potsy in one -- and it
+    // stands the idle roll, the work pools and the thirty-second line down, so
+    // nothing plays or is said over the recording. The app refreshes it every
+    // frame while it records.
     void setListening(bool v);
     // Animate the mouth while external audio is playing.
     void setExternalTalking(bool v);

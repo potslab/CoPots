@@ -584,9 +584,12 @@ enum class Work : uint8_t {
 // A pool is a run of poses, played in order and then round again: a sequence
 // reads as "he is doing something", a random pick reads as a twitch.
 struct WorkStep { uint8_t pose; uint16_t ms; };
+// LOOK_AROUND used to close this pool. That pose goes through Mood::SHOCKED, so
+// "thinking" came out as a panicked look over both shoulders. Effort instead:
+// hunched over it, counting it off, pushing through the hard part.
 static const WorkStep POOL_THINK[]    = {{(uint8_t)VisitPose::CROUCH, 1800},  // hunched over it
                                          {(uint8_t)VisitPose::POINT, 1500},   // counting it off
-                                         {(uint8_t)VisitPose::LOOK_AROUND, 1400}};
+                                         {(uint8_t)VisitPose::STRAIN, 1500}};  // pushing through
 static const WorkStep POOL_WEB[]      = {{(uint8_t)VisitPose::STRAIN, 1600},   // reaching for a page
                                          {(uint8_t)VisitPose::PULL, 1500},     // hauling it over
                                          {(uint8_t)VisitPose::POINT, 1400}};   // that one
@@ -599,9 +602,11 @@ static const WorkStep POOL_CONTACTS[] = {{(uint8_t)VisitPose::HIGH_FIVE, 1200}, 
 static const WorkStep POOL_DOCS[]     = {{(uint8_t)VisitPose::PULL, 1500},    // dragging a page over
                                          {(uint8_t)VisitPose::STRAIN, 1600},  // carrying the stack
                                          {(uint8_t)VisitPose::BOW, 1300}};    // handing it back
+// HOWL (hands cupped round his mouth, head thrown back) reads as shouting, not
+// as making a picture or a recording, so MEDIA closes on a cheer instead.
 static const WorkStep POOL_MEDIA[]    = {{(uint8_t)VisitPose::SELFIE, 1600},  // framing the shot
                                          {(uint8_t)VisitPose::WIGGLE, 1300},  // posing
-                                         {(uint8_t)VisitPose::HOWL, 1300}};   // the voice take
+                                         {(uint8_t)VisitPose::CHEER, 1200}};  // got it
 // GRR (fists clenched and shaking) used to open this pool: the owner read it as
 // the character getting angry at the build, which is not what a working agent
 // should look like. Code is now all effort, no temper.
@@ -6662,6 +6667,7 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
 #if POTS_MESH
         !s_visiting &&                      // he is in the middle of a chat
 #endif
+        !s_listening &&                    // the mic is open: nothing to say over it
         now >= s_nextWatchAt && now >= bubbleUntil) {
         say(pickL(WATCHING_LINES, WATCHING_LINES_RU, POOL_N(WATCHING_LINES_RU)), 4000);
         s_nextWatchAt = now + WATCH_EVERY_MS;
@@ -6675,7 +6681,7 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
     // breath between so the sequence reads as work and not as a loop. Nothing
     // is said: the answer belongs on the caption below him. The idle roll above
     // stands down while this is set, so the two never interleave.
-    if (s_workKind != (uint8_t)Work::NONE && !s_onboardActive && !s_showOff &&
+    if (s_workKind != (uint8_t)Work::NONE && !s_onboardActive && !s_showOff && !s_listening &&
         mood == Mood::IDLE && now >= s_nextWorkAt) {
         uint8_t n = 0;
         const WorkStep* pool = workPool(s_workKind, n);
@@ -6700,6 +6706,7 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
         !s_visiting &&
 #endif
         s_workKind == (uint8_t)Work::NONE &&   // a running request owns him
+        !s_listening &&                        // the mic is open: he stands and nods
         now >= idleDue) {
         s_idleRolledAt = now;
         s_idleRoll = true;

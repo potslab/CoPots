@@ -201,6 +201,9 @@ struct UiModel {
   // App maps the tool the agent is using to one of the Potsy work pools
   // (see potsy_glue.hpp, potsy::setWork). Idle draws the rest.
   int8_t work = 0;
+  // The mic is open (Potsy leans in and holds instead of idling). Set from the
+  // app's listening mode; the mascot ignores it.
+  bool listening = false;
   uint32_t now_ms = 0;
 };
 
