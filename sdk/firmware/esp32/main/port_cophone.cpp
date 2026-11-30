@@ -58,6 +58,11 @@ constexpr uint32_t kGattTimeoutMs = 10000;  // MTU, discovery, subscribe steps
 constexpr uint32_t kSecureTimeoutMs = 15000;
 constexpr uint32_t kAuthTimeoutMs = 12000;  // one retry, then the link drops
 constexpr uint32_t kPairWindowMs = 120000;  // the reference pairing timeout
+// One bounded scan pass. A bonded phone is expected back at any moment, so the
+// pass restarts at once (continuous scanning, but a cancel/restart every 30 s
+// also clears a controller stuck after a host reset). Without a bond the
+// backoff paces the retries instead.
+constexpr uint32_t kScanWindowMs = 30000;
 
 // The cube has one radio: the NimBLE callbacks talk to this one link.
 CoPhoneLink* s_link = nullptr;
@@ -67,6 +72,28 @@ std::atomic<bool> s_host_up{false};
 hg::copots::ScGate s_sc_gate;
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+
+// The HCI disconnect reason, spelled out: "link down: disconnected" alone never
+// said WHY a leg died, and the reason is the whole diagnosis (0x08 supervision
+// timeout = the phone stopped answering; 0x13 = the phone hung up; 0x3e = the
+// dial never completed; 0x05/0x06 = the bond's keys were rejected).
+const char* hci_reason_name(uint16_t reason) {
+  switch (reason) {
+    case 0x05: return "authentication failure";
+    case 0x06: return "PIN or key missing (stale bond)";
+    case 0x08: return "supervision timeout";
+    case 0x13: return "remote user terminated";
+    case 0x15: return "remote terminated, power off";
+    case 0x16: return "local host terminated";
+    case 0x1a: return "unsupported remote feature";
+    case 0x22: return "LMP response timeout";
+    case 0x28: return "instant passed";
+    case 0x3b: return "unacceptable connection parameters";
+    case 0x3d: return "MIC failure";
+    case 0x3e: return "failed to establish";
+    default: return "other";
+  }
+}
 
 int post_link(const CopotsLinkEvent& e) {
   // NimBLE uses zero for success; returning the queue's true stops discovery.
@@ -144,7 +171,22 @@ int gap_event_cb(ble_gap_event* ev, void*) {
     case BLE_GAP_EVENT_DISCONNECT:
       e.kind = CopotsLinkEvent::kDisconnected;
       e.conn = ev->disconnect.conn.conn_handle;
+      e.a = ev->disconnect.reason;  // HCI reason: the diagnosis of every drop
       return post_link(e);
+    case BLE_GAP_EVENT_CONN_UPDATE: {
+      // NimBLE reports the outcome here (status 0 = the phone accepted); the
+      // parameters themselves are read back from the connection.
+      ble_gap_conn_desc d;
+      if (ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0) {
+        // Audio needs 15-30 ms: a phone-imposed 100 ms+ interval stutters and a
+        // short supervision timeout drops the leg on any hiccup.
+        ESP_LOGI(TAG, "conn params update %s (%d): itvl %u (%.2f ms), latency %u, supervision %u (%u ms)",
+                 ev->conn_update.status == 0 ? "accepted" : "refused", ev->conn_update.status,
+                 d.conn_itvl, d.conn_itvl * 1.25, d.conn_latency, d.supervision_timeout,
+                 d.supervision_timeout * 10);
+      }
+      return 0;
+    }
     case BLE_GAP_EVENT_DISC: {
       // Filter here, on the host task: only a phone advertising the CoPhone
       // service wakes the app thread. No MAC bookkeeping — the identity is
@@ -569,6 +611,22 @@ void CoPhoneLink::tick(uint32_t now) {
     default:
       break;
   }
+  publish_status();  // no-op unless bonded/connected changed
+}
+
+// The App's phone status: bonded + a live link. Without this the settings
+// screen had no source at all in the CoPots build (port_ble.cpp, the only
+// other publisher of PhoneSample::Status, is cut), so the cube always claimed
+// "нет привязанного телефона" no matter what the bond store held.
+void CoPhoneLink::publish_status() {
+  const uint8_t paired = bonded_ ? 1 : 0;
+  const bool connected = app_open_;
+  if (paired == pub_paired_ && connected == pub_connected_) return;
+  pub_paired_ = paired;
+  pub_connected_ = connected;
+  PhoneSample s{PhoneSample::Kind::Status, 0, paired, connected};
+  events::post(EventType::Phone, &s, sizeof(s));
+  ESP_LOGI(TAG, "phone status: paired %u, connected %d", paired, static_cast<int>(connected));
 }
 
 void CoPhoneLink::start_scan() {
@@ -576,10 +634,14 @@ void CoPhoneLink::start_scan() {
   p.itvl = 96;             // 60 ms
   p.window = 48;           // 30 ms: duty cycle like the reference scan
   p.passive = 1;
-  const int rc = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &p, gap_event_cb, nullptr);
+  // One report per advertiser per pass: the controller otherwise hands every
+  // single advert to the host task, which is pure overhead while bonded.
+  p.filter_duplicates = 1;
+  const int rc = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, static_cast<int32_t>(kScanWindowMs), &p,
+                              gap_event_cb, nullptr);
   if (rc == 0) {
     state_ = State::Scanning;
-    ESP_LOGD(TAG, "scan started");
+    ESP_LOGD(TAG, "scan started (%" PRIu32 " ms)", kScanWindowMs);
   } else {
     next_dial_ms_ = now_ms() + backoff_;
   }
@@ -663,7 +725,22 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
       }
       break;
     case CopotsLinkEvent::kScanDone:
-      if (state_ == State::Scanning) state_ = State::Idle;
+      if (state_ == State::Scanning) {
+        state_ = State::Idle;
+        // A bonded phone (or an open pairing window) is expected back at any
+        // moment: restart at once, so scanning stays continuous and the pass
+        // boundary only clears the controller. Without either, the backoff
+        // paces the retries.
+        if (bonded_ || pairing_) {
+          next_dial_ms_ = now;
+        } else {
+          next_dial_ms_ = now + backoff_;
+          backoff_ = backoff_ < kBackoffCapMs / 2 ? backoff_ * 2 : kBackoffCapMs;
+        }
+        ESP_LOGD(TAG, "scan pass closed (bonded %d, pairing %d): next dial in %" PRIu32 " ms",
+                 static_cast<int>(bonded_), static_cast<int>(pairing_),
+                 next_dial_ms_ > now ? next_dial_ms_ - now : 0);
+      }
       break;
     case CopotsLinkEvent::kConnected:
       conn_ = e.a;
@@ -671,12 +748,18 @@ void CoPhoneLink::on_link_event(const CopotsLinkEvent& e) {
       deadline_ms_ = now + kGattTimeoutMs;
       if (ble_gattc_exchange_mtu(conn_, mtu_cb, nullptr) != 0) drop_link("mtu start failed");
       break;
-    case CopotsLinkEvent::kConnectFail:
-      drop_link("connect failed");
+    case CopotsLinkEvent::kConnectFail: {
+      char why[48];
+      snprintf(why, sizeof(why), "connect failed (status %d)", e.a);
+      drop_link(why);
       break;
-    case CopotsLinkEvent::kDisconnected:
-      drop_link("disconnected");
+    }
+    case CopotsLinkEvent::kDisconnected: {
+      char why[64];
+      snprintf(why, sizeof(why), "disconnected: 0x%02x %s", e.a, hci_reason_name(e.a));
+      drop_link(why);
       break;
+    }
     case CopotsLinkEvent::kMtu:
       mtu_ = e.a >= 23 ? e.a : 23;
       ESP_LOGD(TAG, "mtu %u", mtu_);
@@ -907,8 +990,26 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
       state_ = State::Ready;
       deadline_ms_ = 0;
       backoff_ = kBackoffBaseMs;  // a completed session resets the backoff
+      // The phone may have imposed its own parameters on the dial. Audio needs
+      // 15-30 ms and a 4 s supervision window; a longer interval stutters and a
+      // short timeout drops the leg on any hiccup, so ask once here.
+      {
+        ble_gap_conn_desc d;
+        if (ble_gap_conn_find(conn_, &d) == 0 &&
+            (d.conn_itvl < 12 || d.conn_itvl > 24 || d.supervision_timeout < 400)) {
+          ble_gap_upd_params p{};
+          p.itvl_min = 12;
+          p.itvl_max = 24;
+          p.latency = 0;
+          p.supervision_timeout = 400;
+          const int rc = ble_gap_update_params(conn_, &p);
+          ESP_LOGI(TAG, "link params were itvl %u supervision %u: update %s (%d)", d.conn_itvl,
+                   d.supervision_timeout, rc == 0 ? "requested" : "refused", rc);
+        }
+      }
       ESP_LOGI(TAG, "gate open: phoneId %02x%02x%02x%02x%02x%02x", phone_id_[0], phone_id_[1],
                phone_id_[2], phone_id_[3], phone_id_[4], phone_id_[5]);
+      publish_status();
     } else {
       drop_link("gate stayed closed");
     }

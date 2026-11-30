@@ -136,6 +136,10 @@ class CoPhoneLink final : public hg::copots::Link {
   void start_scan();
   void dial(const CopotsLinkEvent& e);
   void drop_link(const char* why);
+  // Posts PhoneSample::Kind::Status when bonded/connected changed, so the
+  // settings screen shows the truth ("телефон не на связи" vs "нет привязанного
+  // телефона"). Cheap: it only fires on a transition.
+  void publish_status();
   void start_nimble();
   void load_bond();
   void save_bond();
@@ -165,6 +169,9 @@ class CoPhoneLink final : public hg::copots::Link {
   uint8_t phone_id_[6] = {0};
   uint8_t node_id_[8] = {0};
   bool bonded_ = false;
+  // Last published phone status (see publish_status): 0xff = never published.
+  uint8_t pub_paired_ = 0xff;
+  bool pub_connected_ = false;
 
   // Session state.
   uint16_t conn_ = 0xffff;
