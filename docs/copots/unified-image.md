@@ -33,10 +33,10 @@ pio run -e xiaozhi-cube-154   SUCCESS, RAM 22.3 %, Flash 74.1 %
 
 | Файл | Размер | sha256 |
 |---|---|---|
-| `firmware.bin` | 1 505 184 | `46b6cb421f4f1ae3c59177f72d88320b7e571e2c1bb841fb99ba65f7194633da` |
+| `firmware.bin` | 1 506 512 | `4941024c403826104275bfcf99a5fe3342dada65a57b4c3f2cf8a04c1b6fbbda` |
 | `bootloader.bin` | 21 232 | `7373ee3ceba200c58313caff17dad6a6c176c79b62e4f968ca24af257ded3646` |
 | `partitions.bin` | 3 072 | `f8d64328c1726200064bd950190c7840716125866ca77a075c6e49030f726c92` |
-| merged (0x0) | 1 636 256 | `40dcbeadcaa4682f9a221c00ed19a2dd4a3bedfb8259f069857ea29e760be89b` |
+| merged (0x0) | 1 637 584 | `b35ff06968130222fb48261a30e99eeb88acf740933235baa297d2d535fdb660` |
 
 Раскладка merged: `0x0` bootloader, `0x8000` partitions, `0x20000` app (ota_0).
 `otadata` (0xf000) не пишется — пустая otadata выбирает `ota_0`.
@@ -55,9 +55,14 @@ cd sdk/firmware/esp32 && pio run -e xiaozhi-cube-154 -t upload
 esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash 0x0 CoPots-unified-2026-11-30.bin
 ```
 
-Прошито 2026-11-30 на кубик `30:ed:a0:c6:ad:9c`: `Hash of data verified`, app 1470 KB в
+Прошито 2026-11-30 на кубик `30:ed:a0:c6:ad:9c`: `Hash of data verified`, app 1471 KB в
 `ota_0`, 26 % свободно. `status` после прошивки: `name Pots`, `firmware 0.7.1`,
 `screen offline`, `paired false`.
+
+Сборка от 2026-11-30 (вечер) несёт три правки поверх первого образа: символ без
+глифа больше не рисуется как `?` (`core/src/font_fold.cpp`), из пула CODE убрана
+поза `GRR`, из THINK — `LOOK_AROUND` (шла через `Mood::SHOCKED`), из MEDIA —
+`HOWL`, а открытый микрофон теперь гасит idle-выходки, пулы и реплику «я тут».
 
 ## Что проверить на кубике после прошивки
 
