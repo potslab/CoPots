@@ -115,6 +115,8 @@ cmake --build build/host -j8
 | `docs/copots/stt-engine.md` | какой движок распознавания используется и почему |
 | `docs/copots/unified-image.md` | что входит в единый образ |
 
+Где живут ветки и как коммит доезжает до GitHub: `docs/github-sync.md`.
+
 ## Лицензия
 
 GPL-3.0-or-later. Прошивочная основа и плагин происходят из
