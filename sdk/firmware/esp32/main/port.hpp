@@ -669,24 +669,25 @@ class MotionInput {
   std::atomic<uint32_t> samples_{0};
 };
 
-// Wall time: the PCF85063 seeds the system clock at boot (UTC; days-from-
-// civil, never mktime), the `timezone` setting (POSIX TZ, default UTC0)
-// offsets it for display, and SNTP (pool.ntp.org) keeps both current while
-// the clock face is wanted and the network is up. A sync posts a TimeSynced
-// event; the app task then writes the RTC back. A user who never turns the
-// clock on sends no time traffic.
+// Wall time, and the one rule that matters: no time comes off the network.
+// The RTC (PCF85063/RX8130CE) seeds the system clock at boot (UTC; days-from-
+// civil, never mktime). The phone pushes its own clock over the CoPhone link
+// (CTRL kTime) whenever the gate opens, and that is the only live source --
+// so the cube keeps the right second without a Wi-Fi stack at all. Both land
+// as a TimeSynced event; the app task then writes the RTC back. The last
+// epoch the phone sent is kept in storage so a reboot with no phone in sight
+// still starts on the right second instead of 1970.
 class TimePort {
  public:
-  // Seeds the clock when the RTC is present and valid, then applies the stored
-  // timezone. Never fails: without a usable RTC the clock starts with network
-  // time and the features that need it stay off until then.
+  // Seeds the clock from the RTC when it is present and valid, else from the
+  // last epoch the phone sent, then applies the stored timezone.
   void begin(const RtcConfig& cfg, i2c_master_bus_handle_t bus, hg::Storage& storage);
   // Re-reads the `timezone` setting from storage and applies it.
   void apply_timezone(hg::Storage& storage);
-  // The network came up or went down; SNTP runs while it and the demand hold.
-  void set_network(bool up);
-  // The clock face turned on or off: SNTP runs only while it is wanted.
-  void set_wanted(bool on);
+  // The phone's clock: UTC seconds and its offset east of UTC in minutes.
+  // Sets the clock, derives the display zone from the offset, keeps both in
+  // storage. Returns false only for an epoch that cannot be real.
+  bool set_from_phone(uint32_t epoch, int16_t minutes_east);
   // A sync arrived: records it and writes the RTC from the system clock.
   void on_synced();
   bool rtc_ready() const { return chip_ != nullptr || rx8130_ != nullptr; }
@@ -694,15 +695,12 @@ class TimePort {
   hg::json::Value diag() const;  // {valid, synced, utc} for the diag report
 
  private:
-  static void on_sntp(struct timeval* tv);  // SNTP context: posts TimeSynced
-  void sync_sntp();  // starts or stops SNTP after set_network/set_wanted
   i2c_master_dev_handle_t dev_ = nullptr;
   std::unique_ptr<hg::Pcf85063> chip_;  // one of the two, by RtcConfig::chip
   std::unique_ptr<hg::Rx8130> rx8130_;
+  hg::Storage* storage_ = nullptr;
   bool read_rtc(hg::WallTime& utc) { return rx8130_ ? rx8130_->read(utc) : chip_->read(utc); }
   bool write_rtc(const hg::WallTime& utc) { return rx8130_ ? rx8130_->write(utc) : chip_->write(utc); }
-  bool network_up_ = false, wanted_ = false;
-  bool sntp_started_ = false;
   bool synced_ = false;  // set and read on the app task
 };
 

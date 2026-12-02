@@ -939,6 +939,20 @@ void CoPhoneLink::on_ctrl_frame(const uint8_t* p, size_t len) {
     write_framed(h_ctrl_, pong, sizeof(pong));
     return;
   }
+  if (op == hg::copots::kTime) {
+    // <u32 epoch LE><i16 minutesEast LE>. The status byte says whether the
+    // clock took it, so a refusal is visible instead of silent.
+    bool took = false;
+    if (n >= 6 && on_time) {
+      const uint32_t epoch = static_cast<uint32_t>(p[1]) | (static_cast<uint32_t>(p[2]) << 8) |
+                             (static_cast<uint32_t>(p[3]) << 16) | (static_cast<uint32_t>(p[4]) << 24);
+      const auto raw = static_cast<uint16_t>(p[5] | (p[6] << 8));
+      took = on_time(epoch, static_cast<int16_t>(raw));
+    }
+    const uint8_t ack[2] = {hg::copots::kTimeAck, static_cast<uint8_t>(took ? 0 : 1)};
+    write_framed(h_ctrl_, ack, sizeof(ack));
+    return;
+  }
   if (op == hg::copots::kAuthResp && auth_tries_ > 0 && n >= 32) {
     // RESP = hmac16 || phoneNonce16 (wire-contract §6): the proof binds our
     // challenge and the phone's fresh nonce. Two mismatches drop the bond.

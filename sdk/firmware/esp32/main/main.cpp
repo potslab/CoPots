@@ -342,14 +342,12 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       g_wifi.connected(app);
 #endif
       app.on_network(true, text ? text : "");
-      g_time.set_network(true);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_up();
 #endif
       break;
     case EventType::NetDown:
       app.on_network(false, text ? text : "");
-      g_time.set_network(false);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
 #endif
@@ -359,7 +357,6 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       g_wifi.disconnected();
 #endif
       app.on_network(false, text ? text : "");
-      g_time.set_network(false);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
 #endif
@@ -787,7 +784,6 @@ extern "C" void app_main(void) {
     if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_nets") g_wifi.networks_changed();
 #endif
     if (key == "touch_cancel") apply_touch_cancel();
-    if (key == "clock") g_time.set_wanted(true);  // the header clock wants wall time always
     if (key == "timezone") g_time.apply_timezone(g_storage);
 #if !CONFIG_HG_BOARD_ESP32_CYD
     if (key == "touch_wake") g_touch.set_wakes(app.touch_wake());
@@ -880,6 +876,10 @@ extern "C" void app_main(void) {
     app.on_phone_passkey(strtoul(code, nullptr, 10));  // %06u keeps the leading zero
   };
   g_cophone.on_pair_end = [] { app.close_phone_pairing(); };
+  // The phone is the only live clock source: no SNTP, no RTC on the cube.
+  g_cophone.on_time = [](uint32_t epoch, int16_t minutes_east) {
+    return g_time.set_from_phone(epoch, minutes_east);
+  };
   // The App's own phone-pairing screen (settings menu, `phone pair`) opens the
   // CoPhone pairing window and lives on it: an open window answers true
   // without a reset (a re-open would reset sas_shown_ and the phone's ACCEPT
@@ -896,8 +896,6 @@ extern "C" void app_main(void) {
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
 #endif
-  g_time.set_wanted(true);  // the header's corner clock needs wall time on every screen,
-                            // not only while the full-panel clock face is on
   hgp::console::begin();
 
 #if !CONFIG_HG_BOARD_ESP32_CYD

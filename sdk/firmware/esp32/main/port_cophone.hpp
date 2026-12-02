@@ -107,6 +107,9 @@ class CoPhoneLink final : public hg::copots::Link {
   // Never fires for a successful pair — that result reaches the App through
   // the gate open, which the port's on_open turns into on_phone_paired.
   std::function<void()> on_pair_end;
+  // The phone pushed its clock (kTime). Set by main.cpp to the time port; the
+  // port answers kTimeAck itself, so a phone that never hears back just retries.
+  std::function<bool(uint32_t epoch, int16_t minutes_east)> on_time;
 
   // --- app-thread deliveries (main.cpp dispatch) ---------------------------
   void on_link_event(const CopotsLinkEvent& e);

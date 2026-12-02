@@ -41,6 +41,12 @@ enum Ctrl : uint8_t {
   kAuthChal = 0x17,
   kAuthResp = 0x18,
   kAuthOk = 0x19,
+  // The phone's clock, pushed once the gate opens and every 15 minutes after:
+  // <u32 epoch LE><i16 minutesEast LE>. The cube has no RTC and no network
+  // time, so this is the only source it has. The reply is kTimeAck + a status
+  // byte (0 = the clock took it).
+  kTime = 0x1A,
+  kTimeAck = 0x1B,
 };
 
 // TEXT/CTRL framing: [len LE16][payload]. AUDIO rides raw, one whole Opus
