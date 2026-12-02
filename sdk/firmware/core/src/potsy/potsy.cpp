@@ -569,6 +569,72 @@ static uint32_t      bubbleUntil     = 0;
 // forward from the start, not backward from the expiry.
 static uint32_t      bubbleStart     = 0;
 static uint32_t      nextIdleAt      = 4000;
+
+// ---- The work pools ---------------------------------------------------------
+// What he mimes while a request runs. Potsy's own vocabulary is the source:
+// every pose here is one he already draws, picked by what the agent is doing so
+// the animation reads as the task rather than as random fidgeting. The idle roll
+// stands down while a pool is set (see the roll's guard in tick()), so the two
+// never mix -- and the pools are deliberately disjoint from the idle flourishes
+// that carry his personality (gum, party, juggle, trip, wink, dance, nap).
+enum class Work : uint8_t {
+    NONE = 0, THINK, WEB, CALENDAR, CONTACTS, DOCS, MEDIA, CODE, MEMORY, COUNT
+};
+
+// A pool is a run of poses, played in order and then round again: a sequence
+// reads as "he is doing something", a random pick reads as a twitch.
+struct WorkStep { uint8_t pose; uint16_t ms; };
+// LOOK_AROUND used to close this pool. That pose goes through Mood::SHOCKED, so
+// "thinking" came out as a panicked look over both shoulders. Effort instead:
+// hunched over it, counting it off, pushing through the hard part.
+static const WorkStep POOL_THINK[]    = {{(uint8_t)VisitPose::CROUCH, 1800},  // hunched over it
+                                         {(uint8_t)VisitPose::POINT, 1500},   // counting it off
+                                         {(uint8_t)VisitPose::STRAIN, 1500}};  // pushing through
+static const WorkStep POOL_WEB[]      = {{(uint8_t)VisitPose::STRAIN, 1600},   // reaching for a page
+                                         {(uint8_t)VisitPose::PULL, 1500},     // hauling it over
+                                         {(uint8_t)VisitPose::POINT, 1400}};   // that one
+static const WorkStep POOL_CALENDAR[] = {{(uint8_t)VisitPose::SALUTE, 1300},  // noted, chief
+                                         {(uint8_t)VisitPose::POINT, 1400},   // marking the date
+                                         {(uint8_t)VisitPose::PUMP, 1100}};   // booked
+static const WorkStep POOL_CONTACTS[] = {{(uint8_t)VisitPose::HIGH_FIVE, 1200},  // hailing someone
+                                         {(uint8_t)VisitPose::HUG, 1300},
+                                         {(uint8_t)VisitPose::CHEER, 1200}};
+static const WorkStep POOL_DOCS[]     = {{(uint8_t)VisitPose::PULL, 1500},    // dragging a page over
+                                         {(uint8_t)VisitPose::STRAIN, 1600},  // carrying the stack
+                                         {(uint8_t)VisitPose::BOW, 1300}};    // handing it back
+// HOWL (hands cupped round his mouth, head thrown back) reads as shouting, not
+// as making a picture or a recording, so MEDIA closes on a cheer instead.
+static const WorkStep POOL_MEDIA[]    = {{(uint8_t)VisitPose::SELFIE, 1600},  // framing the shot
+                                         {(uint8_t)VisitPose::WIGGLE, 1300},  // posing
+                                         {(uint8_t)VisitPose::CHEER, 1200}};  // got it
+// GRR (fists clenched and shaking) used to open this pool: the owner read it as
+// the character getting angry at the build, which is not what a working agent
+// should look like. Code is now all effort, no temper.
+static const WorkStep POOL_CODE[]     = {{(uint8_t)VisitPose::CROUCH, 1600},  // head down at the keys
+                                         {(uint8_t)VisitPose::POINT, 1400},   // that line there
+                                         {(uint8_t)VisitPose::PUMP, 1100}};   // it builds
+static const WorkStep POOL_MEMORY[]   = {{(uint8_t)VisitPose::FIST, 1200},    // got it
+                                         {(uint8_t)VisitPose::POINT, 1400},   // that one, I know that one
+                                         {(uint8_t)VisitPose::BOW, 1200}};    // filed away
+
+static uint8_t       s_workKind    = 0;  // Work::NONE
+static uint8_t       s_workStep    = 0;  // where in the pool the next beat starts
+static uint32_t      s_nextWorkAt  = 0;
+static uint32_t      s_workSetAt   = 0;
+
+static const WorkStep* workPool(uint8_t kind, uint8_t& n) {
+    switch ((Work)kind) {
+        case Work::WEB:      n = sizeof(POOL_WEB) / sizeof(POOL_WEB[0]);      return POOL_WEB;
+        case Work::CALENDAR: n = sizeof(POOL_CALENDAR) / sizeof(POOL_CALENDAR[0]); return POOL_CALENDAR;
+        case Work::CONTACTS: n = sizeof(POOL_CONTACTS) / sizeof(POOL_CONTACTS[0]); return POOL_CONTACTS;
+        case Work::DOCS:     n = sizeof(POOL_DOCS) / sizeof(POOL_DOCS[0]);     return POOL_DOCS;
+        case Work::MEDIA:    n = sizeof(POOL_MEDIA) / sizeof(POOL_MEDIA[0]);   return POOL_MEDIA;
+        case Work::CODE:     n = sizeof(POOL_CODE) / sizeof(POOL_CODE[0]);     return POOL_CODE;
+        case Work::MEMORY:   n = sizeof(POOL_MEMORY) / sizeof(POOL_MEMORY[0]); return POOL_MEMORY;
+        case Work::THINK:
+        default:             n = sizeof(POOL_THINK) / sizeof(POOL_THINK[0]);   return POOL_THINK;
+    }
+}
 // The reassurance beat. First one lands a few seconds after boot rather
 // than at t=30s, so a device that has just been switched on says something
 // reassuring while somebody is still looking at it.
@@ -1853,6 +1919,50 @@ void toasterNear(int x, int y) {
     // A detection outranks a kitchen appliance, so a startle keeps the
     // floor. He still ducks either way; he just does not comment on it.
     if (mood != Mood::SHOCKED) say(pickL(DUCK_LINES, DUCK_LINES_RU, POOL_N(DUCK_LINES_RU)), 3000);
+}
+
+// ---- At work ---------------------------------------------------------------
+// The App says what the agent is doing (hg::UiModel::work), and while it says
+// something the character mimes that task from its pool instead of rolling idle
+// flourishes. Nothing is said aloud: the reply is on the caption below him, and
+// his bubble would cover it.
+void setWork(uint8_t kind) {
+    if (kind >= (uint8_t)Work::COUNT) kind = (uint8_t)Work::THINK;
+    if (kind == s_workKind) return;
+    s_workKind = kind;
+    s_workSetAt = millis();
+    // A fresh pool starts at its first beat, not where the last one left off --
+    // a new task should look like a new task.
+    s_workStep = 0;
+    s_nextWorkAt = s_workSetAt;
+    if (kind == (uint8_t)Work::NONE && mood == Mood::ACT) {
+        // Leaving work: his held pose would otherwise sit there until its own
+        // timer ran out, which reads as a freeze.
+        mood = Mood::IDLE;
+        moodUntil = 0;
+    }
+}
+
+void performPose(uint32_t now, uint32_t ms, uint8_t pose) {
+    // The same pose→mood mapping the mesh's visitPose() uses, kept here so the
+    // port has an entry point that is always compiled (the mesh one is behind
+    // POTS_MESH). The reach poses are not needed by the work pools.
+    s_hostReact = -1;
+    switch ((VisitPose)pose) {
+        case VisitPose::LAUGH:       mood = Mood::BOUNCE;  break;
+        case VisitPose::PUMP:        mood = Mood::PUMP;    break;
+        case VisitPose::DANCE:       mood = Mood::DANCE;   break;
+        case VisitPose::SLEEPY:      mood = Mood::SLEEPY;  break;
+        case VisitPose::STRETCH:     mood = Mood::STRETCH; s_stretchStart = now; break;
+        case VisitPose::STARTLED:
+        case VisitPose::HANDS_UP:    mood = Mood::SHOCKED; s_hostReact = (int8_t)ReactPose::HANDS_UP;    break;
+        case VisitPose::COVER:       mood = Mood::SHOCKED; s_hostReact = (int8_t)ReactPose::COVER_FACE;  break;
+        case VisitPose::LOOK_AROUND: mood = Mood::SHOCKED; s_hostReact = (int8_t)ReactPose::LOOK_AROUND; break;
+        case VisitPose::NONE:        return;
+        default:                     mood = Mood::ACT; s_hostAct = pose; break;
+    }
+    moodUntil      = now + ms;
+    s_hostActUntil = moodUntil;
 }
 
 void setTempo(uint8_t pct) {
@@ -6557,12 +6667,32 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
 #if POTS_MESH
         !s_visiting &&                      // he is in the middle of a chat
 #endif
+        !s_listening &&                    // the mic is open: nothing to say over it
         now >= s_nextWatchAt && now >= bubbleUntil) {
         say(pickL(WATCHING_LINES, WATCHING_LINES_RU, POOL_N(WATCHING_LINES_RU)), 4000);
         s_nextWatchAt = now + WATCH_EVERY_MS;
         // Hold the random idle roll off so the two do not stack into one
         // bubble replacing another mid-read.
         if (nextIdleAt < now + 8000) nextIdleAt = now + tempo(8000);
+    }
+
+    // AT WORK: a request is running. He mimes the task from its pool -- the
+    // beats play in order and then round again, one after another, with a short
+    // breath between so the sequence reads as work and not as a loop. Nothing
+    // is said: the answer belongs on the caption below him. The idle roll above
+    // stands down while this is set, so the two never interleave.
+    if (s_workKind != (uint8_t)Work::NONE && !s_onboardActive && !s_showOff && !s_listening &&
+        mood == Mood::IDLE && now >= s_nextWorkAt) {
+        uint8_t n = 0;
+        const WorkStep* pool = workPool(s_workKind, n);
+        if (n > 0) {
+            const WorkStep& step = pool[s_workStep % n];
+            s_workStep = (uint8_t)((s_workStep + 1) % n);
+            performPose(now, tempo(step.ms), step.pose);
+            // A breath between beats: he finishes the gesture, settles, then
+            // starts the next one.
+            s_nextWorkAt = moodUntil + 220u;
+        }
     }
 
     // BANTER scales the gap the roll set for itself: LESS waits two and a
@@ -6575,6 +6705,8 @@ void tick(TFT_eSPI& t, int cx, int topY, int availHeight, uint32_t now,
 #if POTS_MESH
         !s_visiting &&
 #endif
+        s_workKind == (uint8_t)Work::NONE &&   // a running request owns him
+        !s_listening &&                        // the mic is open: he stands and nods
         now >= idleDue) {
         s_idleRolledAt = now;
         s_idleRoll = true;

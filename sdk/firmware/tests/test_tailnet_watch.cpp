@@ -32,7 +32,7 @@ TEST("tailnet watch: says what it is waiting for, then up once the Hermes host a
 
   s = w.update(200, true, {Node::Connected, false, ""});
   CHECK(s.tell && !s.up && s.poke);
-  CHECK_EQ(s.detail, std::string("Reaching Hermes over the tailnet"));
+  CHECK_EQ(s.detail, std::string("Reaching Pots over the tailnet"));
   s = w.update(1200, true, {Node::Connected, false, ""});
   CHECK(!s.tell && !s.poke);  // the next handshake waits kPokeMs
   s = w.update(200 + TailnetWatch::kPokeMs, true, {Node::Connected, false, ""});
@@ -62,7 +62,7 @@ TEST("tailnet watch: a short gap keeps the session, a long one ends it") {
   CHECK(!s.tell && s.up);
   s = w.update(1000 + TailnetWatch::kDownGraceMs, true, {Node::Connected, false, ""});
   CHECK(s.tell && !s.up);
-  CHECK_EQ(s.detail, std::string("Tailnet: Hermes host unreachable"));
+  CHECK_EQ(s.detail, std::string("Tailnet: Pots host unreachable"));
 
   TailnetWatch v;
   v.update(0, true, {Node::Connected, true, ""});

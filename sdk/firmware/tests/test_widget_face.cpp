@@ -265,7 +265,7 @@ TEST("widget face: it repaints on a change and after another screen, and not oth
   hg::UiModel ready;
   ready.screen = Screen::Ready;
   ready.hero = true;
-  ready.headline = "Hi, I'm Hermes";
+  ready.headline = "Hi, I'm Pots";
   p.ui.render(ready);
   const int after_ready = p.display.flushed;
   CHECK(after_ready >= 960);

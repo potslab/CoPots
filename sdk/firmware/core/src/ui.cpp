@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -665,8 +666,10 @@ void Ui::draw_frame(const UiModel& m) {
       hash_[i] = hashes[i];
     }
     uint32_t stat = Hash().val(m.screen).add(m.headline).add(m.detail).add(m.yes).add(m.no).val(m.caption_lines)
-                        .val(m.name_target).add(m.face ? m.face->hash : std::string()).get();
+                        .val(m.name_target).val(m.recording_seconds).val(m.lang)
+                        .add(m.face ? m.face->hash : std::string()).get();
     uint32_t anim = hero_anim_key(m);
+
     int y0 = y_header, y1 = y_bottom;
     // Potsy animates from `now_ms` and his own state machine, not from the
     // model's animation keys: never skip his band's repaint.
@@ -828,9 +831,13 @@ void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
     if (m.battery_low) col = kRed;
     if (m.battery_charging) col = kGreen;
     const int t = std::max(1, s);                  // outline thickness
-    c.fill_rect(x, y, bw, bh, kDim);               // outline
+    // While charging the cell's own frame goes green, so an almost empty cell
+    // still reads as charging: with every segment dark there would otherwise be
+    // no green at all, and only the white bolt would say anything.
+    const uint16_t ring = m.battery_charging ? kGreen : kDim;
+    c.fill_rect(x, y, bw, bh, ring);               // outline
     c.fill_rect(x + t, y + t, bw - 2 * t, bh - 2 * t, panel_.round ? bg_ : kBar);
-    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, kDim);  // terminal nub
+    c.fill_rect(x + bw, cy - nub_h / 2, nub, nub_h, ring);  // terminal nub
     const int seg_gap = std::max(1, s);
     const int seg_w = (bw - 2 * t - 2 * seg_gap - 3 * seg_gap) / 4;
     for (int i = 0; i < 4; ++i) {
@@ -983,6 +990,17 @@ void Ui::draw_header(Canvas& c, const UiModel& m) {
     }
   }
   c.text(tx, cy - (font::kGlyphHeight * hs) / 2, fit(m.headline, head_cols), hs, kText);
+  // The ambient recorder's dot (plan §A1): on the header's right edge, beside
+  // the clock when there is one, on every screen — the owner's proof that the
+  // session is on. Green while it records, dim while a dialog owns the mic.
+  if (m.ambient) {
+    const int dot = std::max(2, 2 * s);
+    int x = info_.width - 4 * s - dot;
+    if (!m.clock_time.empty() && m.screen != Screen::Dashboard) {
+      x -= Canvas::text_width(m.clock_time, hs) + 4 * s;
+    }
+    c.fill_circle(x, cy, dot, m.ambient == 1 ? kGreen : kDim);
+  }
   c.fill_rect(4 * s, y0 + hh - 1, info_.width - 8 * s, 1, kFaint);
 }
 
@@ -1127,15 +1145,23 @@ void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
       c.fill_rect(margin, y + row_h - 1, right - margin, 1, kFaint);
       continue;
     }
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone_color(row.tone));
+    // The cursor is a filled row, not a hairline: on a 240 px panel a 2 px
+    // underline under a row is invisible, and the owner could not tell which
+    // chat the buttons had walked to or that they walked at all.
+    if (cursor) c.fill_rect(0, y, w, row_h - 1, kAccent);
+    const uint16_t ink = cursor ? kBg : kText;
+    const uint16_t tone = cursor ? kBg : tone_color(row.tone);
+    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone);
     const int lx = margin + 2 * r + 3 * s;
     const int cols = cols_for(right - lx, s);
     // The value keeps up to half the row; the label gets the rest, less a space.
     const std::string value = fit(row.value, std::min<int>(static_cast<int>(font::length(row.value)), cols / 2));
     const int value_cols = static_cast<int>(font::length(value));
-    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, kText);
-    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone_color(row.tone));
-    if (cursor) c.fill_rect(margin, y + row_h - 2, right - margin, 2, kDim);  // TALK switches here
+    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, ink);
+    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone);
+    if (cursor) {  // the arrow says "this one", the filled row says "you are here"
+      c.text(1, ty, ">", s, kBg);
+    }
   }
   if (scrolls) {
     const int track_y = y0 + margin, track_h = std::min(rows * row_h, y1 - track_y);
@@ -2068,13 +2094,27 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
     // 80% of the reserved square, bottom-aligned: his feet stay on the same
     // "floor" line (my + size + 6s) whatever the scale.
     const int drawn = size * 4 / 5;
-    potsy_glue::draw_hero(c, mx + size / 2, my + size - drawn + 6 * s, drawn, m.now_ms, m.speaking);
+    potsy_glue::draw_hero(c, mx + size / 2, my + size - drawn + 6 * s, drawn, m.now_ms, m.speaking, m.work,
+                            m.listening);
   } else {
     draw_mascot_hero(c, m, g, size, mx, my);
   }
   if (const Rect r = name_rect(m); r.w) {
     c.fill_round_rect(r.x, r.y, r.w, r.h, 3 * s, kBar);
     c.text(name_marker_x(), r.y + s, "v", s, kAccent);
+  }
+  if (m.recording_seconds >= 0) {
+    const int seconds = m.recording_seconds;
+    char stopwatch[8];
+    std::snprintf(stopwatch, sizeof(stopwatch), "%02d:%02d", seconds / 60, seconds % 60);
+    const std::string label = std::string(i18n::text(m.lang, i18n::Msg::PttRecording)) + "  " + stopwatch;
+    const int pad = 4 * s;
+    const int badge_w = std::min(w - 2 * pad, Canvas::text_width(label, s) + 16 * s);
+    const int badge_h = Canvas::line_height(s) + 4 * s;
+    const int x = (w - badge_w) / 2, y = y0 + 3 * s;
+    c.fill_round_rect(x, y, badge_w, badge_h, 4 * s, kBar);
+    c.fill_circle(x + 6 * s, y + badge_h / 2, 2 * s, kRed);
+    c.text(x + 12 * s, y + 2 * s, label, s, kText);
   }
   // Caption: headline, then the detail lines, centred — unless a glass-plate
   // reply is showing: the agent's answer on a translucent rounded plate,

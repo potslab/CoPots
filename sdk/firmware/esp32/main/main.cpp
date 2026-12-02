@@ -1,4 +1,4 @@
-// HerPots firmware entry point: wires the ESP32 drivers to the portable
+// CoPots firmware entry point: wires the ESP32 drivers to the portable
 // core (hg::App) and runs the app loop on the main task.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 #include "port_cardputer.hpp"
@@ -19,6 +19,9 @@
 #include "hg/touch.hpp"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
+#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#include "port_cophone.hpp"
+#endif
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B || CONFIG_HG_BOARD_CORES3
 #include "hg/crypto.hpp"
 #include "port_camera.hpp"
@@ -30,6 +33,16 @@
 namespace {
 
 const char* TAG = "hg.main";
+
+// The CoPots target profile: the cube rides the PTT bridge over the CoPhone
+// BLE link instead of the gateway WebSocket. One BT host per chip: the cube's
+// board profile leaves the phone companion link off (board.bluetooth=false),
+// so CoPhoneLink owns the NimBLE host.
+#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#define HG_COPOTS_TARGET 1
+#else
+#define HG_COPOTS_TARGET 0
+#endif
 
 #if SOC_MIPI_DSI_SUPPORTED
 esp_ldo_channel_handle_t g_p4_vdd_io_ldo = nullptr;
@@ -50,7 +63,16 @@ bool enable_p4_vdd_io_rail() {
 
 hgp::EspSystem g_system;
 hgp::NvsStorage g_storage;
+#if HG_COPOTS_TARGET
+// The App's transport is the bridge: voice closed by default, the `copots`
+// setting turns the link on, pairing needs an explicit start. The WebSocket
+// transport stays out: the App never dials the gateway on this profile.
+hgp::CoPhoneLink g_cophone;
+hg::copots::PttBridge g_bridge(g_cophone, g_cophone.encoder());
+hg::Transport& g_transport = g_bridge;
+#else
 hgp::WsTransport g_transport;
+#endif
 hgp::SpiDisplay g_display;
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
 hg::CardputerCompose g_compose(g_display);
@@ -83,11 +105,15 @@ hgp::LatchPower g_latch_power;
 hgp::CoreS3Board g_cores3;
 hgp::StickS3Board g_sticks3;
 hgp::StopWatchBoard g_stopwatch;
-hgp::PhoneLink g_phone;
+#if !HG_COPOTS_TARGET
+hgp::PhoneLink g_phone;  // the CoPots profile cuts the phone-companion server
+#endif
 hgp::TailnetLink g_tailnet;
 #endif
 hgp::Buttons g_buttons;
-hgp::Wifi g_wifi;
+#if !HG_COPOTS_TARGET
+hgp::Wifi g_wifi;  // the CoPots profile is BLE-only: no Wi-Fi stack in the image
+#endif
 hgp::SdLogger g_sdlog;
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B
 hgp::CameraCapture g_camera;
@@ -239,6 +265,37 @@ void add_camera_action(hg::App& app, i2c_master_bus_handle_t sccb_bus) {
 }
 #endif
 
+#if HG_COPOTS_TARGET
+// The CoPots lifecycle from the console/agent: pairing needs an explicit
+// start (the SAS code confirms the bind), forget drops the bond and the gate.
+void add_copots_actions(hg::App& app) {
+  hg::Action pair;
+  pair.name = "copots.pair";
+  pair.description =
+      "Open the 120 s CoPhone pairing window; the six-digit SAS appears on the cube's screen, type it on the phone.";
+  pair.params.set("type", "object").set("properties", hg::json::Value::object());
+  pair.handler = [&app](const hg::json::Value&, hg::json::Value& result, std::string& error) {
+    if (!app.start_phone_pairing()) {
+      error = "could not open the pairing screen";
+      return false;
+    }
+    result.set("started", true);
+    return true;
+  };
+  app.add_action(std::move(pair));
+  hg::Action forget;
+  forget.name = "copots.forget";
+  forget.description = "Drop the CoPhone bond and close the link; re-pairing starts from scratch.";
+  forget.params.set("type", "object").set("properties", hg::json::Value::object());
+  forget.handler = [](const hg::json::Value&, hg::json::Value& result, std::string&) {
+    g_cophone.forget();
+    result.set("forgotten", true);
+    return true;
+  };
+  app.add_action(std::move(forget));
+}
+#endif
+
 // Supplies switched straight from a GPIO go on before anything talks to the
 // parts behind them.
 void power_rails_on(const hgp::BoardConfig& b) {
@@ -272,14 +329,18 @@ void keep_pins_through_sleep(const hgp::BoardConfig& b) {
 void dispatch(hg::App& app, hgp::Event& ev) {
   using hgp::EventType;
   const char* text = reinterpret_cast<const char*>(ev.data);
+#if !HG_COPOTS_TARGET
   // Frames from a connection the app has already abandoned are dropped.
   bool stale = (ev.type == EventType::WsOpen || ev.type == EventType::WsText || ev.type == EventType::WsBinary ||
                 ev.type == EventType::WsClosed) &&
                ev.generation != g_transport.generation();
   if (stale) return;
+#endif
   switch (ev.type) {
     case EventType::NetUp:
+#if !HG_COPOTS_TARGET
       g_wifi.connected(app);
+#endif
       app.on_network(true, text ? text : "");
       g_time.set_network(true);
 #if !CONFIG_HG_BOARD_ESP32_CYD
@@ -294,24 +355,47 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 #endif
       break;
     case EventType::WifiDisconnected:
+#if !HG_COPOTS_TARGET
       g_wifi.disconnected();
+#endif
       app.on_network(false, text ? text : "");
       g_time.set_network(false);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
 #endif
       break;
+#if !HG_COPOTS_TARGET
     case EventType::WifiStarted: g_wifi.reconfigure(); break;
     case EventType::WifiScanDone: g_wifi.scan_done(); break;
     case EventType::WifiProvision:
       if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(*reinterpret_cast<const hg::WifiCredentials*>(ev.data));
       break;
+#else
+    // No Wi-Fi on the CoPots target: these events never arrive.
+    case EventType::WifiStarted:
+    case EventType::WifiScanDone:
+    case EventType::WifiProvision:
+      break;
+#endif
     case EventType::WsOpen: app.on_transport_open(); break;
     case EventType::WsText: app.on_transport_text(std::string_view(text, ev.len)); break;
     case EventType::WsBinary: app.on_transport_binary(ev.data, ev.len); break;
     case EventType::WsClosed: app.on_transport_closed(text ? text : "closed"); break;
     case EventType::Mic:
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
+      // The PTT uplink runs libopus on THIS task, and libopus takes its scratch
+      // from the stack (alloca): a 60 ms frame at 16 kHz needs several KB more
+      // than a 20 ms one, which is why the 20 KB main stack overflowed on the
+      // first utterance. Watch the watermark so the next codec/config change
+      // shows up as a log line instead of a reboot.
+      {
+        static uint32_t low_seen = UINT32_MAX;
+        const uint32_t left = uxTaskGetStackHighWaterMark(nullptr);
+        if (left < low_seen) {
+          low_seen = left;
+          if (left < 6144) ESP_LOGW(TAG, "main stack low: %u bytes left", static_cast<unsigned>(left));
+        }
+      }
       break;
     case EventType::Console:
       ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
@@ -355,6 +439,23 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::TimeSynced:
       g_time.on_synced();  // writes the RTC from the now-set clock
       break;
+#if HG_COPOTS_TARGET
+    // The NimBLE host task posts the link's state and its notifications here;
+    // the bridge's App deliveries ride these two, so everything hg::App sees
+    // runs on the app task.
+    case EventType::CopotsLink:
+      if (ev.len == sizeof(hgp::CopotsLinkEvent))
+        g_cophone.on_link_event(*reinterpret_cast<const hgp::CopotsLinkEvent*>(ev.data));
+      break;
+    case EventType::CopotsRx:
+      g_cophone.on_rx(ev.data, ev.len);
+      break;
+#else
+    // No CoPots port on this profile: the link never starts, nothing posts.
+    case EventType::CopotsLink:
+    case EventType::CopotsRx:
+      break;
+#endif
   }
 }
 
@@ -386,7 +487,7 @@ extern "C" void app_main(void) {
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
 #endif
   const char* version = esp_app_get_description()->version;
-  ESP_LOGI(TAG, "HerPots %s on %s", version, board.name);
+  ESP_LOGI(TAG, "CoPots %s on %s", version, board.name);
 #if CONFIG_SPIRAM
 #if CONFIG_SPIRAM_MODE_OCT
   constexpr const char* kPsramMode = "octal";
@@ -414,16 +515,25 @@ extern "C" void app_main(void) {
   g_updater.start();  // a new firmware on probation starts its clock now
 
   // Wi-Fi first: the radio is the entropy source for the device key.
+#if !HG_COPOTS_TARGET
   g_wifi.begin(g_storage);
+#endif
 
   hg::Hal hal;
   hal.system = &g_system;
   hal.transport = &g_transport;
   hal.storage = &g_storage;
+#if HG_COPOTS_TARGET
+  // The CoPots link: loads the NVS bond and the `copots` setting (voice off
+  // by default; nothing scans until the setting turns it on).
+  g_cophone.begin(g_storage, g_bridge);
+#endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
   if (latch_power) hal.power = &g_latch_power;
   if (latch_power && board.latch_power.usb_external_power)
+#if !HG_COPOTS_TARGET
     g_wifi.on_battery = [] { return g_latch_power.external_power() == std::optional<bool>(false); };
+#endif
 #endif
   if (g_updater.capacity()) hal.updater = &g_updater;
 #if CONFIG_HG_BOARD_ESP32_CYD
@@ -500,19 +610,25 @@ extern "C" void app_main(void) {
     if (board.axp_power_key) g_power.use_power_key();
     g_power.use_curves(board.battery_curve, board.battery_charge_curve);
     // Wi-Fi retries back off only on battery; unknown counts as plugged in.
+#if !HG_COPOTS_TARGET
     g_wifi.on_battery = [] { return g_power.external_power() == std::optional<bool>(false); };
+#endif
   }
 #if SOC_MIPI_DSI_SUPPORTED
   if (peripherals_ready && board.stc8_battery && g_stc8_power.begin(i2c_bus)) hal.power = &g_stc8_power;
 #endif
   if (board.sticks3 && peripherals_ready) {  // peripherals_ready includes g_sticks3.begin()
     hal.power = &g_sticks3;
+#if !HG_COPOTS_TARGET
     g_wifi.on_battery = [] { return g_sticks3.external_power() == std::optional<bool>(false); };
+#endif
   }
   if (board.stopwatch && peripherals_ready) {  // peripherals_ready includes g_stopwatch.begin()
     hal.power = &g_stopwatch;
     g_stopwatch.use_curves(board.battery_curve, board.battery_charge_curve);
+#if !HG_COPOTS_TARGET
     g_wifi.on_battery = [] { return g_stopwatch.external_power() == std::optional<bool>(false); };
+#endif
   }
   const bool audio_power = peripherals_ready && (!board.axp_audio_supply || g_power.enable_audio_supply());
   if (!audio_power) ESP_LOGE(TAG, "audio supply unavailable");
@@ -577,6 +693,11 @@ extern "C" void app_main(void) {
   hg::DeviceProfile profile;
   profile.board = board.name;
   profile.firmware = version;
+#if HG_COPOTS_TARGET
+  // The PTT bridge is the transport: the session controls speak the stock
+  // Pots TEXT wire (docs/copots/dialog-controls.md), not the Hermes one.
+  profile.copots = true;
+#endif
 #if CONFIG_HG_FRAME_STATS
   profile.frame_stats = true;
 #endif
@@ -626,6 +747,10 @@ extern "C" void app_main(void) {
     profile.extra_settings = {"touch_cancel"};
   }
   profile.extra_settings.push_back("timezone");  // the port keeps its own time
+#if HG_COPOTS_TARGET
+  profile.ble_only = true;
+  profile.extra_settings.push_back("copots");  // the CoPots voice toggle, off by default
+#endif
   profile.motion_sensor = imu;
 #if !CONFIG_HG_BOARD_ESP32_CYD
   if (hal.mic == &g_codec_mic) {
@@ -650,37 +775,56 @@ extern "C" void app_main(void) {
   if (profile.touch_screen) g_gestures = &gestures;
   apply_touch_cancel();
   add_status_led(app, board.status_led);
+#if HG_COPOTS_TARGET
+  add_copots_actions(app);
+#endif
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B || CONFIG_HG_BOARD_CORES3
   add_camera_action(app, i2c_bus);
 #endif
   app.on_setting_changed = [](std::string_view key) {
     if (key == "wifi_ssid" || key == "wifi_pass") app.close_wifi_setup();
+#if !HG_COPOTS_TARGET
     if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_nets") g_wifi.networks_changed();
+#endif
     if (key == "touch_cancel") apply_touch_cancel();
     if (key == "clock") g_time.set_wanted(true);  // the header clock wants wall time always
     if (key == "timezone") g_time.apply_timezone(g_storage);
 #if !CONFIG_HG_BOARD_ESP32_CYD
     if (key == "touch_wake") g_touch.set_wakes(app.touch_wake());
     if (key == "sd_log") g_sdlog.set_enabled(app.sd_log());
+#if !HG_COPOTS_TARGET
     if (key == "name" && hgp::board_config().bluetooth) g_phone.set_name(device_name());
+#endif
     if (key == "tailnet" || key == "ts_key") g_tailnet.settings_changed();
+#endif
+#if HG_COPOTS_TARGET
+    // The stored value wins: the port re-reads `copots` and starts or drops
+    // the link (the App persists the toggle itself).
+    if (key == "copots") {
+      const auto v = g_storage.get("copots");
+      g_cophone.apply_setting(v && *v == "on");
+    }
 #endif
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
+#if !HG_COPOTS_TARGET
   if (board.bluetooth && g_phone.begin(device_name())) {
     app.on_phone_pair = [] { return g_phone.open_pairing(); };
     app.on_phone_pair_close = [] { g_phone.close_pairing(); };
     app.on_phone_forget = [] { g_phone.forget(); };
   }
+#endif
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
     app.on_tailnet_forget = [] { return g_tailnet.forget(); };
   }
 #endif
+#if !HG_COPOTS_TARGET
   app.on_wifi_setup = [] { return g_wifi.start_setup(); };
   app.on_wifi_setup_close = [] { g_wifi.stop_setup(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
+#endif
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
     report.set("ota", g_updater.describe());
@@ -708,11 +852,47 @@ extern "C" void app_main(void) {
   g_system.on_doze_end = [] {
     g_touch.nudge();
     g_codec_speaker.power_up();
+#if !HG_COPOTS_TARGET
     g_wifi.retry_now();
+#endif
   };
 #endif
   app.begin();
   g_sdlog.set_enabled(app.sd_log());  // the stored setting wins over the default
+#if HG_COPOTS_TARGET
+  // The bridge delivers the App's transport events on this task (the NimBLE
+  // callbacks only post CopotsLink/CopotsRx events, dispatched above).
+  g_bridge.on_open = [] {
+    app.on_transport_open();
+    // Successful auth (pair or reconnect): the pairing screen closes with the
+    // "paired" hint. A reconnect with no screen open is a no-op in the App.
+    app.on_phone_paired(true);
+  };
+  g_bridge.on_text = [](std::string_view t) { app.on_transport_text(t); };
+  g_bridge.on_binary = [](const uint8_t* d, size_t n) { app.on_transport_binary(d, n); };
+  g_bridge.on_closed = [](std::string_view why) { app.on_transport_closed(why); };
+  g_cophone.on_pair_code = [](const char* code) {
+    // The SAS lives on the phone-pairing screen (menu Phone, `phone pair`,
+    // copots.pair) — never in the serial log. The window is already open
+    // here (on_phone_passkey only shows a code on an open screen), but a
+    // screen that failed to open (a prompt on top, OTA) reopens on the code.
+    if (!app.phone_pairing_open()) app.start_phone_pairing();
+    app.on_phone_passkey(strtoul(code, nullptr, 10));  // %06u keeps the leading zero
+  };
+  g_cophone.on_pair_end = [] { app.close_phone_pairing(); };
+  // The App's own phone-pairing screen (settings menu, `phone pair`) opens the
+  // CoPhone pairing window and lives on it: an open window answers true
+  // without a reset (a re-open would reset sas_shown_ and the phone's ACCEPT
+  // would be refused); closing the screen cancels the window with it.
+  app.on_phone_pair = [] {
+    if (g_cophone.pairing_active()) return true;
+    const auto setting = g_storage.get("copots");
+    if ((!setting || *setting != "on") && !g_storage.set("copots", "on")) return false;
+    g_cophone.apply_setting(true);  // selecting pairing is the explicit opt-in
+    return g_cophone.start_pairing();
+  };
+  app.on_phone_pair_close = [] { g_cophone.cancel_pairing(); };
+#endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
 #endif
@@ -737,6 +917,7 @@ extern "C" void app_main(void) {
       } while (hgp::events::receive(ev, 0));
     }
     // A loss whose WsClosed event was dropped; harmless if it was delivered too.
+#if !HG_COPOTS_TARGET
     if (g_transport.take_lost()) app.on_transport_closed("disconnected");
     g_transport.set_metering(app.in_turn());  // the uplink line, while recording, waiting or replying
     // Waiting would leave the device answering nothing until someone resets it.
@@ -745,11 +926,18 @@ extern "C" void app_main(void) {
       vTaskDelay(pdMS_TO_TICKS(100));  // let the log line out
       esp_restart();
     }
+#else
+    // The CoPots link's state machine: dial, timeouts, backoff (on this task,
+    // behind the event dispatch above).
+    g_cophone.tick(g_system.now_ms());
+#endif
     g_buttons.poll(app);
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
     if (hal.display == &g_compose) g_keyboard.poll(app, g_compose);
 #endif
+#if !HG_COPOTS_TARGET
     g_wifi.tick(app, g_system.now_ms());
+#endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
     g_tailnet.tick(g_system.now_ms());
 #endif

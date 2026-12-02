@@ -1,6 +1,8 @@
 # Portable device core. Builds as an ESP-IDF component or a plain CMake library.
 set(HG_CORE_SOURCES
     src/app.cpp
+    src/copots.cpp
+    src/copots_ambient.cpp
     src/app_settings.cpp
     src/app_camera.cpp
     src/app_power.cpp
@@ -11,6 +13,7 @@ set(HG_CORE_SOURCES
     src/canvas.cpp
     src/crypto.cpp
     src/font5x7.cpp
+    src/font_fold.cpp
     src/font_cjk.cpp
     src/font_cjk_data.cpp
     src/i18n.cpp

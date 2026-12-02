@@ -2,6 +2,7 @@
 #include "hgsim.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "hg/app.hpp"
+#include "hg/copots.hpp"
 #include "hg/touch.hpp"
 
 namespace {
@@ -183,6 +185,62 @@ class SimUpdater final : public hg::Updater {
   bool pending_;
 };
 
+// ---- CoPots: the PTT bridge in place of the WebSocket transport ------------
+// A copots build's App talks to a PttBridge, not to a socket: the bridge
+// translates the App's wire into the phone's TEXT/CTRL wire. The simulator
+// stands in for the phone, so the host callbacks ARE the BLE link: what the
+// bridge writes arrives in transport_send_text, and what the host feeds back
+// through hgsim_transport_text goes in as a phone payload. Board names
+// containing "copots" select it.
+class SimCopotsLink final : public hg::copots::Link {
+ public:
+  explicit SimCopotsLink(const hgsim_host& host) : host_(host) {}
+  bool write_ctrl(uint8_t opcode, const uint8_t* payload, size_t len) override {
+    // CTRL is the port's exchange; the sim has no port, so only log it.
+    if (host_.log) {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "copots ctrl 0x%02x (%zu bytes)", opcode, len);
+      host_.log(host_.user, 0, buf);
+    }
+    return true;
+  }
+  bool write_text(std::string_view payload) override {
+    if (!host_.transport_send_text) return false;
+    return host_.transport_send_text(host_.user, payload.data(), payload.size()) != 0;
+  }
+  bool write_audio(const uint8_t* packet, size_t len) override {
+    if (!host_.transport_send_binary) return false;
+    return host_.transport_send_binary(host_.user, packet, len) != 0;
+  }
+  bool write_audio_tail(const uint8_t* packet, size_t len) override {
+    // The tail is a with-response write: the sim acknowledges it at once, so
+    // the bridge puts STOP on the wire on the next tick.
+    if (!write_audio(packet, len)) return false;
+    tail_pending_ = true;
+    return true;
+  }
+  void teardown() override {
+    if (host_.transport_close) host_.transport_close(host_.user);
+  }
+  bool take_tail() {
+    const bool p = tail_pending_;
+    tail_pending_ = false;
+    return p;
+  }
+
+ private:
+  hgsim_host host_;
+  bool tail_pending_ = false;
+};
+
+// No codec on the host: the sim never encodes a frame, and the bridge only
+// calls the encoder while the mic feeds it.
+class SimCopotsEncoder final : public hg::copots::Encoder {
+ public:
+  bool begin(uint32_t) override { return true; }
+  int encode(const int16_t*, size_t, uint8_t*, size_t) override { return 0; }
+};
+
 int copy_out(const std::string& s, char* out, size_t cap) {
   if (!out || cap == 0) return static_cast<int>(s.size());
   size_t n = s.size() < cap - 1 ? s.size() : cap - 1;
@@ -200,6 +258,11 @@ struct hgsim {
   hg::Hal hal;
   std::unique_ptr<hg::App> app;
   std::unique_ptr<hg::TouchGestures> touch;
+  // CoPots boards: the bridge is the App's transport and the host callbacks
+  // are the BLE link (see SimCopotsLink).
+  std::unique_ptr<SimCopotsLink> copots_link;
+  std::unique_ptr<SimCopotsEncoder> copots_encoder;
+  std::unique_ptr<hg::copots::PttBridge> bridge;
 
   // touch_cancel: "both" (default) or "swipe" keep swiping down as CANCEL; "pwr" turns it off.
   void apply_touch_setting() {
@@ -252,7 +315,32 @@ hgsim* hgsim_create(const hgsim_config* cfg, const hgsim_host* host) {
   profile.motion_sensor = cfg->motion != 0;
   profile.colour_face_alloc = std::malloc;
   profile.recording_alloc = std::malloc;  // like a board with PSRAM: a lost connection keeps the recording
+  // A board named "...copots..." is a CoPots build: the phone is the transport.
+  const bool copots = profile.board.find("copots") != std::string::npos;
+  if (copots) {
+    profile.copots = true;
+    profile.ble_only = true;
+    sim->copots_link = std::make_unique<SimCopotsLink>(*host);
+    sim->copots_encoder = std::make_unique<SimCopotsEncoder>();
+    sim->bridge = std::make_unique<hg::copots::PttBridge>(*sim->copots_link, *sim->copots_encoder);
+    sim->hal.transport = sim->bridge.get();
+  }
   sim->app = std::make_unique<hg::App>(sim->hal, profile);
+  if (sim->bridge) {
+    hgsim* s = sim;
+    // A paired phone: the port's CHAL/RESP already passed under this bond, so
+    // the gate is open the moment the link comes up.
+    hg::copots::Gate& g = sim->bridge->gate();
+    g.bonded = true;
+    g.encrypted = true;
+    g.authed = true;
+    g.epoch_current = true;
+    g.phone_id_ok = true;
+    sim->bridge->on_open = [s] { s->app->on_transport_open(); };
+    sim->bridge->on_text = [s](std::string_view t) { s->app->on_transport_text(t); };
+    sim->bridge->on_binary = [s](const uint8_t* d, size_t n) { s->app->on_transport_binary(d, n); };
+    sim->bridge->on_closed = [s](std::string_view r) { s->app->on_transport_closed(r); };
+  }
   if (cfg->touch) {
     sim->touch = std::make_unique<hg::TouchGestures>(*sim->app);
     sim->app->on_setting_changed = [sim](std::string_view key) {
@@ -299,16 +387,40 @@ void hgsim_begin(hgsim* sim) {
 void hgsim_tick(hgsim* sim) {
   if (sim->touch) sim->touch->tick(sim->hal.system->now_ms());
   sim->app->tick();
+  if (sim->bridge) {
+    if (sim->copots_link->take_tail()) sim->bridge->on_tail_delivered(true);
+    sim->bridge->poll(sim->hal.system->now_ms());
+  }
 }
 void hgsim_network(hgsim* sim, int up, const char* detail) { sim->app->on_network(up != 0, detail ? detail : ""); }
-void hgsim_transport_open(hgsim* sim) { sim->app->on_transport_open(); }
+void hgsim_transport_open(hgsim* sim) {
+  if (sim->bridge) {
+    sim->bridge->on_link_open(true);  // the sim link is authenticated
+    return;
+  }
+  sim->app->on_transport_open();
+}
 void hgsim_transport_text(hgsim* sim, const char* data, size_t len) {
+  if (sim->bridge) {
+    sim->bridge->on_link_text(std::string_view(data, len));
+    return;
+  }
   sim->app->on_transport_text(std::string_view(data, len));
 }
 void hgsim_transport_binary(hgsim* sim, const uint8_t* data, size_t len) {
+  if (sim->bridge) {
+    sim->bridge->on_link_audio(data, len);
+    return;
+  }
   sim->app->on_transport_binary(data, len);
 }
-void hgsim_transport_closed(hgsim* sim, const char* reason) { sim->app->on_transport_closed(reason ? reason : ""); }
+void hgsim_transport_closed(hgsim* sim, const char* reason) {
+  if (sim->bridge) {
+    sim->bridge->on_link_closed();
+    return;
+  }
+  sim->app->on_transport_closed(reason ? reason : "");
+}
 void hgsim_button(hgsim* sim, int button, int pressed) {
   if (button < HGSIM_BUTTON_TALK || button > HGSIM_BUTTON_DOWN) return;
   sim->app->on_button(static_cast<hg::Button>(button), pressed != 0);

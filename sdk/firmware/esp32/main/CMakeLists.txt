@@ -36,51 +36,70 @@ endif()
 if(IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
     list(APPEND HG_RGB_REQUIRES esp_lcd_st7701 esp_lcd_panel_io_additions)
 endif()
+# The CoPots voice port: NimBLE GATT client for the PTT bridge. Only on a
+# board that both enables NimBLE and selects the CoPots profile; the file
+# self-guards the same way, so every other build compiles nothing of it.
+# The same profile cuts the dependencies the target does not use (plan D3:
+# no WS/provisioning on the target; the bridge is the transport and the link
+# is BLE-only): the gateway WebSocket, the phone-companion BLE server (the
+# board.json has no bluetooth, PhoneLink never begins there) and the whole
+# Wi-Fi stack (esp_wifi/wpa/lwip ≈ 1.4 MB the BLE-only cube never dials).
+set(HG_COPOTS_SOURCES)
+set(HG_COPOTS_CUT)
+if(CONFIG_BT_NIMBLE_ENABLED AND CONFIG_HG_BOARD_XIAOZHI_CUBE_154)
+    list(APPEND HG_COPOTS_SOURCES "port_cophone.cpp")
+    list(APPEND HG_COPOTS_CUT "port_ws.cpp" "port_ble.cpp" "port_wifi.cpp" "port_wifi_setup.cpp")
+endif()
+set(HG_MAIN_SOURCES
+    "main.cpp"
+    "board.cpp"
+    "port_amoled.cpp"
+    "port_audio.cpp"
+    ${HG_P4_SOURCES}
+    ${HG_CORES3_CAMERA_SOURCES}
+    ${HG_COPOTS_SOURCES}
+    "port_ble.cpp"
+    "port_buttons.cpp"
+    "port_cardputer.cpp"
+    "port_codec.cpp"
+    "port_cores3.cpp"
+    "port_sticks3.cpp"
+    "port_stopwatch.cpp"
+    "port_tca9554.cpp"
+    "port_console.cpp"
+    "port_dac.cpp"
+    "port_diag.cpp"
+    "port_display.cpp"
+    "port_events.cpp"
+    "port_motion.cpp"
+    "port_ota.cpp"
+    "port_parallel.cpp"
+    "port_rgb.cpp"
+    "port_sdlog.cpp"
+    "port_power.cpp"
+    "port_latch_power.cpp"
+    "port_opus.cpp"
+    "../../drivers/axp2101.cpp"
+    "../../drivers/cores3.cpp"
+    "../../drivers/sticks3.cpp"
+    "../../drivers/stopwatch.cpp"
+    "../../drivers/bmi270.cpp"
+    "../../drivers/pcf85063.cpp"
+    "../../drivers/rx8130.cpp"
+    "../../drivers/qmi8658.cpp"
+    "port_storage.cpp"
+    "port_tailnet.cpp"
+    "port_system.cpp"
+    "port_time.cpp"
+    "port_touch.cpp"
+    "port_wifi.cpp"
+    "port_wifi_setup.cpp"
+    "port_ws.cpp")
+if(HG_COPOTS_CUT)
+    list(REMOVE_ITEM HG_MAIN_SOURCES ${HG_COPOTS_CUT})
+endif()
 idf_component_register(
-    SRCS
-        "main.cpp"
-        "board.cpp"
-        "port_amoled.cpp"
-        "port_audio.cpp"
-        ${HG_P4_SOURCES}
-        ${HG_CORES3_CAMERA_SOURCES}
-        "port_ble.cpp"
-        "port_buttons.cpp"
-        "port_cardputer.cpp"
-        "port_codec.cpp"
-        "port_cores3.cpp"
-        "port_sticks3.cpp"
-        "port_stopwatch.cpp"
-        "port_tca9554.cpp"
-        "port_console.cpp"
-        "port_dac.cpp"
-        "port_diag.cpp"
-        "port_display.cpp"
-        "port_events.cpp"
-        "port_motion.cpp"
-        "port_ota.cpp"
-        "port_parallel.cpp"
-        "port_rgb.cpp"
-        "port_sdlog.cpp"
-        "port_power.cpp"
-        "port_latch_power.cpp"
-        "port_opus.cpp"
-        "../../drivers/axp2101.cpp"
-        "../../drivers/cores3.cpp"
-        "../../drivers/sticks3.cpp"
-        "../../drivers/stopwatch.cpp"
-        "../../drivers/bmi270.cpp"
-        "../../drivers/pcf85063.cpp"
-        "../../drivers/rx8130.cpp"
-        "../../drivers/qmi8658.cpp"
-        "port_storage.cpp"
-        "port_tailnet.cpp"
-        "port_system.cpp"
-        "port_time.cpp"
-        "port_touch.cpp"
-        "port_wifi.cpp"
-        "port_wifi_setup.cpp"
-        "port_ws.cpp"
+    SRCS ${HG_MAIN_SOURCES}
     INCLUDE_DIRS "." "../../drivers" "${CMAKE_CURRENT_BINARY_DIR}"
     REQUIRES core
     # "driver" pulls in GPIO, I2S, LEDC and SPI on every ESP-IDF 5.x release.

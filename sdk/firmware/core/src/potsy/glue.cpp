@@ -201,7 +201,8 @@ const char* background_label() {
   }
 }
 
-void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, bool talking) {
+void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, bool talking,
+               int8_t work, bool listening) {
   static uint32_t last_now = 0;
   seed_unlock();
 
@@ -212,6 +213,11 @@ void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, b
 
   TFT_eSPI t(&c);
   Potsy::setExternalTalking(talking);
+  // The task the request is running, as the App mapped it: his work pool owns
+  // the pose machine while it is set, and the idle roll stands down (potsy.cpp).
+  Potsy::setWork(work > 0 ? static_cast<uint8_t>(work) : 0);
+  // The mic is open: he leans in and holds, and nothing else plays over it.
+  Potsy::setListening(listening);
   // No external bubble feed on purpose: the recognized request and the agent's
   // reply are shown in the caption band below him, and feeding them here made
   // his bubble flicker with every streamed chunk. The bubble above his head

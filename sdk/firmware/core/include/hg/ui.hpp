@@ -109,6 +109,10 @@ struct UiModel {
   int scroll = -1;       // first visible body line; -1 pins to the end
   uint8_t level = 0;     // microphone level 0..100
   bool speaking = false;
+  // CoPots ambient capture (plan §A1): 0 off, 1 recording, 2 paused by a dialog.
+  // Drawn as a dot in the header on every screen, so the indicator cannot be
+  // lost behind a local menu or a theme change.
+  uint8_t ambient = 0;
   bool color_test = false;
   bool settings_hold = true;  // round panels draw the settings target only while holding it works
   // Battery level, in the top bar (round panels: centred at the top edge, above
@@ -180,6 +184,7 @@ struct UiModel {
   // The round panel's edge ring: while recording, thousandths of the recording limit used
   // so far; while updating, of the firmware image received (1000 while restarting). -1: none.
   int16_t progress_permille = -1;
+  int16_t recording_seconds = -1;
   bool animate = true;     // the `animation` setting: the ring's comet and the Updating screen move
   bool flash = false;  // Screen::Alarm: the green half of a beep cycle
   // Screen::Clock: the time and the date as the app formats them, and the minute
@@ -192,6 +197,13 @@ struct UiModel {
   // animating from `now_ms`. Off by default: the host tests' models keep the
   // deterministic mascot; the app turns the port on (App::update_model).
   bool potsy = false;
+  // The work the character mimes while a request is running (0 = none): the
+  // App maps the tool the agent is using to one of the Potsy work pools
+  // (see potsy_glue.hpp, potsy::setWork). Idle draws the rest.
+  int8_t work = 0;
+  // The mic is open (Potsy leans in and holds instead of idling). Set from the
+  // app's listening mode; the mascot ignores it.
+  bool listening = false;
   uint32_t now_ms = 0;
 };
 

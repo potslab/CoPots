@@ -165,9 +165,9 @@ void App::settings_input(Button button, bool pressed) {
       console(touch_talk_ ? "set touch_talk off" : "set touch_talk on");
       break;
     case Menu::Profile:
-      // The grid is button-driven on boards without a touchscreen (UP/DOWN + TALK).
-      if (!open_profile_picker() && !profile_.touch_screen && !next_agent_profile())
-        check_result_ = tr(i18n::Msg::ProfileCantSwitch);
+      // The grid is button-driven on boards without a touchscreen (UP/DOWN + TALK) and tapped on
+      // the others; either way the row opens it, as a quick press of UP does.
+      if (!open_profile_picker()) check_result_ = tr(i18n::Msg::ProfileCantSwitch);
       break;
     case Menu::ProfileGrid:
       console("set profile_grid " + std::to_string(profile_grid_ == 4 ? 6 : profile_grid_ == 6 ? 9 : profile_grid_ == 9 ? 16 : 4));

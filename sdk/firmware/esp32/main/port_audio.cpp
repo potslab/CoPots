@@ -22,6 +22,9 @@ constexpr size_t kSpeakerBuffer = 48 * 1024;  // ~1.5 s at 16 kHz; the server pa
 constexpr size_t kSpeakerChunk = 512;       // samples per I2S write
 constexpr uint32_t kPrimeMs = 180;    // hold playback until the queue holds this much, so
                                       // the first frames never race the channel open (a start click)
+constexpr uint32_t kPrimeWaitMaxMs = 400;  // ... but never hold the queue back longer than this:
+                                      // a reply shorter than the prime window would otherwise
+                                      // never start playing at all
 constexpr uint32_t kDrainSettleMs = 100;  // the DMA still plays what write() queued when the
                                       // queue ran dry; give it time to finish before the
                                       // channel (and the amp clock) goes away
@@ -216,6 +219,7 @@ void I2sSpeaker::task(void* arg) {
   bool primed = false;  // the prime gate applies to the first enable of a playback sequence only;
                         // a mid-stream underrun must not hold small chunks back
   bool fading_in_done_ = false;  // the ramp ran on this sequence's first written samples
+  uint32_t open_at_ms = 0;       // when this playback sequence started waiting for the prime
   uint32_t applied_rate = self->rate_.load();
   hg::SpeakerUnderruns gaps;
   for (;;) {
@@ -232,9 +236,24 @@ void I2sSpeaker::task(void* arg) {
     }
     // The prime gate runs BEFORE the receive: a chunk pulled out of the queue cannot be
     // put back in order, so priming waits by leaving the data queued untouched.
+    // The wait MUST yield: this task runs at a higher priority than the app task
+    // that feeds the buffer, so a bare `continue` here starved the producer and
+    // deadlocked the cube on the first BLE reply (IDLE0 watchdog, event queue
+    // full). A reply shorter than the prime window also never fills it, so the
+    // gate opens anyway once the wait budget is spent.
     if (!primed && self->open_ && !self->draining_) {
       const size_t prime = static_cast<size_t>(self->rate_.load()) / 1000u * 2u * kPrimeMs;
-      if (xStreamBufferBytesAvailable(self->buffer_) < prime) continue;
+      if (xStreamBufferBytesAvailable(self->buffer_) < prime) {
+        if (!open_at_ms) open_at_ms = speaker_now_ms();
+        if (speaker_now_ms() - open_at_ms < kPrimeWaitMaxMs) {
+          vTaskDelay(1);  // let the producer run; 1 tick, not a spin
+          continue;
+        }
+        // The phone's reply is shorter than the prime window (or it stalled):
+        // play what arrived instead of holding the whole answer back.
+      }
+      open_at_ms = 0;
+      primed = true;
     }
     size_t got = xStreamBufferReceive(self->buffer_, chunk, sizeof(chunk), pdMS_TO_TICKS(20));
     if (self->flush_) continue;  // received while an abort() waits for its reset: old audio

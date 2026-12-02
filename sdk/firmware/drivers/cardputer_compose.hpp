@@ -52,7 +52,7 @@ class CardputerCompose final : public Display {
     c.set_clip_rows(y0, y1);
     constexpr auto bg = rgb565(12, 15, 20), fg = rgb565(235, 237, 240), dim = rgb565(135, 150, 165);
     c.fill_rect(0, 0, d.width, d.height, bg);
-    c.text(5, 4, "Message to Hermes", 1, fg);
+    c.text(5, 4, "Message to Pots", 1, fg);
     c.fill_rect(5, 16, d.width - 10, 1, dim);
     const int cols = (d.width - 10) / 6;
     auto lines = wrap_text(draft_ + "_", cols);

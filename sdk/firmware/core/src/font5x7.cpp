@@ -534,11 +534,45 @@ const char* const kYo[2] = {
     ".#.#." "....." ".###." "#...#" "#####" "#...." ".###.",
 };
 
+// Typographic punctuation. Russian text is full of it -- the em dash alone
+// appeared 73 times in the UI strings -- and every one of those drew as '?',
+// which is the first thing the owner saw on the device. Agent replies reach the
+// same font, so the quotes and the ellipsis are here for them as well.
+struct Typo {
+  char32_t cp;
+  const char* glyph;
+};
+const Typo kTypo[] = {
+    // U+2013 – en dash, U+2014 — em dash
+    {0x2013, "....." "....." "....." ".###." "....." "....." "....."},
+    {0x2014, "....." "....." "....." "#####" "....." "....." "....."},
+    // U+2018 ‘ U+2019 ’ — single quotes
+    {0x2018, "..#.." "..#.." ".#..." "....." "....." "....." "....."},
+    {0x2019, "..#.." "..#.." ".#..." "....." "....." "....." "....."},
+    // U+201C “ U+201D ” — double quotes
+    {0x201C, ".#.#." ".#.#." "#.#.." "....." "....." "....." "....."},
+    {0x201D, ".#.#." ".#.#." "#.#.." "....." "....." "....." "....."},
+    // U+201E „ — the low double quote Russian opens a quotation with
+    {0x201E, "....." "....." "....." "....." ".#.#." ".#.#." "#.#.."},
+    // U+2026 … — an ellipsis sitting on the baseline
+    {0x2026, "....." "....." "....." "....." "....." "....." "#.#.#"},
+    // U+2192 → — a right arrow, for the "button → action" hints
+    {0x2192, "....." "..#.." "...#." "#####" "...#." "..#.." "....."},
+    // U+2116 № — the number sign: a small o sitting over the right arm of an N
+    {0x2116, "...##" "...##" "#.#.." "###.." "#.#.." "#.#.." "#.#.."},
+};
+
+const char* typo(char32_t cp) {
+  for (const Typo& t : kTypo)
+    if (t.cp == cp) return t.glyph;
+  return nullptr;
+}
+
 }  // namespace
 
 bool drawable(char32_t cp) {
   return (cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF) || (cp >= 0x410 && cp <= 0x44F) ||
-         cp == 0x401 || cp == 0x451 || cjk_glyph(cp) != nullptr;
+         cp == 0x401 || cp == 0x451 || typo(cp) != nullptr || cjk_glyph(cp) != nullptr;
 }
 
 const char* glyph(char32_t cp) {
@@ -547,6 +581,7 @@ const char* glyph(char32_t cp) {
   if (cp >= 0x410 && cp <= 0x44F) return kCyrillic[cp - 0x410];
   if (cp == 0x401) return kYo[0];
   if (cp == 0x451) return kYo[1];
+  if (const char* t = typo(cp)) return t;
   return kGlyphs['?' - 0x20];
 }
 

@@ -93,7 +93,7 @@ std::string Wifi::start_setup() {
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) return {};
     char name[24];
-    std::snprintf(name, sizeof(name), "Hermes-%02X%02X", mac[4], mac[5]);
+    std::snprintf(name, sizeof(name), "Pots-%02X%02X", mac[4], mac[5]);
     {
       std::lock_guard<std::mutex> lock(setup_mutex_);
       ap_name_ = name;

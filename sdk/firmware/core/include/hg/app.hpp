@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hg/copots_ambient.hpp"
 #include "hg/crypto.hpp"
 #include "hg/frame_stats.hpp"
 #include "hg/hal.hpp"
@@ -39,7 +40,7 @@ enum class TalkMode : uint8_t {
 struct DeviceProfile {
   std::string board = "unknown";
   std::string firmware = "0.0.0";
-  std::string default_name = "Хер Потс";
+  std::string default_name = "Pots";
   std::string default_server_url;
   std::string default_access_token;
   uint32_t mic_rate = 16000;
@@ -68,6 +69,11 @@ struct DeviceProfile {
   // the touchscreen be left out of talking (`touch_talk`); it can double-press home (`double_home`)
   // and talk from a dark screen (`wake_talk`). Boards without one hide all three.
   bool talk_key = true;
+  bool ble_only = false;  // the paired phone brings up the transport; no IP network or URL
+  // The transport is the stock Pots PTT bridge: the cube's session controls
+  // (the sessions list, the pick, the reset) speak the Pots TEXT wire
+  // (docs/copots/dialog-controls.md), not the Hermes one.
+  bool copots = false;
   // Board-specific settings the console accepts besides the core ones. Changes
   // reach the port through App::on_setting_changed.
   std::vector<std::string> extra_settings;
@@ -371,6 +377,15 @@ class App {
   // only then.
   bool clock_enabled() const { return clock_after_ms_ > 0; }
   std::string status_json() const;
+
+  // CoPots ambient capture (plan §A1). Off at every boot: the owner turns it on
+  // for this session from Pots, the header shows a dot while it records, and PTT
+  // or a spoken reply pauses it. The device keeps no archive: turning it off
+  // drops everything unprocessed.
+  void set_ambient(bool on);
+  bool ambient_on() const { return ambient_.mode() != copots::AmbientMode::Off; }
+  // Segments waiting for the phone (0 when nothing was said).
+  size_t ambient_pending() const { return ambient_.pending(); }
   // The Potsy mascot port (core/src/potsy, docs/potsy-port-spec.md): when on,
   // the hero band draws Potsy instead of the built-in mascot. Off by default —
   // the host tests' models stay deterministic; the port enables it (main.cpp).
@@ -397,6 +412,23 @@ class App {
   void h_turn_end(const json::Value& m);
   void h_status(const json::Value& m);
   void h_transcript(const json::Value& m);
+  // The Pots session controls (docs/copots/dialog-controls.md), copots builds only:
+  // the list of the phone's recent chats and its history reply.
+  void h_sessions(const json::Value& m);
+  void h_history(const json::Value& m);
+  // What the agent is doing right now, for the character's work pool: the tool
+  // it is running ({"type":"tool","name":"web_search"}), or a status/filler
+  // line naming it. Both map to one of the Potsy work kinds below; the pool
+  // plays while the turn is thinking and the idle roll stands down.
+  void h_tool(const json::Value& m);
+  void h_filler(const json::Value& m);
+  // Maps a tool name or a status phrase to a work kind (0 = none).
+  int8_t work_kind_for(std::string_view name) const;
+  // An unsolicited message from the phone: a heartbeat run ("Пульс") or a
+  // scheduled task's result landed in a chat while the cube was idle. The cube
+  // wakes, shows the text and remembers the chat, so the next utterance goes
+  // there even if the owner was looking at another one.
+  void h_notify(const json::Value& m);
   void h_reply_delta(const json::Value& m);
   void h_reply(const json::Value& m);
   void h_audio_start(const json::Value& m);
@@ -412,6 +444,7 @@ class App {
   void h_error(const json::Value& m);
   void h_prompt(const json::Value& m);
   void h_prompt_close(const json::Value& m);
+  void h_ambient(const json::Value& m);
   void h_choice(const json::Value& m);
   void h_choice_close(const json::Value& m);
   void h_interpret(const json::Value& m);
@@ -503,6 +536,8 @@ class App {
   void pump_recording();
   void resend_recording();
   void discard_recording();
+  // Releases the microphone unless the ambient session (plan §A1) keeps it open.
+  void mic_release();
   void cancel_upload(std::string_view why);
   // The user's latest recording hasn't all reached Hermes: recording, or ended and uploading.
   // Anything Hermes sends for a turn now belongs to an earlier one and must not end this one.
@@ -512,7 +547,17 @@ class App {
   void cancel_turn();
   bool known_setting(std::string_view key) const;
   std::string wifi_command(std::string_view args);
+  // A held key on the Ready screen brings the last reply back, from its first page.
+  bool show_last_reply();
   void start_new_session();
+  // The copots variants (docs/copots/dialog-controls.md): a long VOL+ asks the
+  // phone for a fresh chat — one TEXT, no recording, no turn; the list opens on
+  // the short press and a pick waits for the phone's history reply.
+  void copots_session_new();
+  void request_sessions();
+  void open_sessions_list();
+  void fill_sessions_rows();
+  void session_select(int row);
   // The double press of TALK: back to Ready with the default profile.
   void go_home();
   void scroll_body(int delta);
@@ -637,6 +682,9 @@ class App {
   // A profile.select awaiting Hermes's answer; one at a time (empty: none).
   std::string profile_pending_;
   uint32_t profile_pending_at_ = 0;
+  // The menu was asked for before the phone had named any agent: the grid opens
+  // by itself as soon as the roster lands, so the first press is not swallowed.
+  bool profile_open_pending_ = false;
   int profile_page_ = 0;  // first profile on the grid's page
   uint8_t profile_grid_ = 9;  // the `profile_grid` setting: profiles per page (4, 6, 9 or 16)
   // `language` is auto: follow the language Hermes sends in `welcome` (English until it does).
@@ -883,6 +931,11 @@ class App {
   uint32_t page_at_ = 0;  // when long text turns its next page
   uint8_t level_ = 0;
   Vad vad_;
+  // Ambient capture (plan §A1): the owner's opt-in session, its bounded ring and
+  // the one microphone it shares with PTT. `ambient_mic_` says the App opened
+  // the microphone for ambient, so PTT's stop does not take it away.
+  copots::AmbientCapture ambient_;
+  bool ambient_mic_ = false;
   std::vector<uint8_t> frame_buf_;
   std::vector<int16_t> pcm_buf_;
   int in_stream_ = -1;
@@ -913,6 +966,30 @@ class App {
   std::string dash_headline_;
   int dash_scroll_ = 0;
   int16_t dash_cursor_ = -1;  // the dashboard row the buttons point at; -1 = none (they scroll)
+  // The phone's session list (copots): the latest {"type":"sessions"} reply. Tokens are
+  // short and valid only within one snapshot, so a pick sends the token of THIS snapshot
+  // and a dropped link drops it. The cube stores no chat id: the phone holds the chat.
+  struct SessionItem { std::string token, title; int64_t n = 0; bool active = false; };
+  std::vector<SessionItem> pot_sessions_;
+  bool sessions_live_ = false;    // the snapshot belongs to the open link
+  bool session_pending_ = false;  // a pick is on the wire, not confirmed by history yet
+  uint32_t session_sent_at_ = 0;
+  // The chat an unsolicited message came from (a heartbeat run, a scheduled
+  // task's result): the next utterance is an answer to THAT chat, so the phone
+  // is switched to it before the recording starts. Empty when the message on
+  // screen is the open chat's own or nothing has arrived.
+  std::string notify_chat_;
+  std::string notify_title_;
+  // The text on screen right now came from such a message: the turn that
+  // follows speaks the same words, so its turn.start must not blank it.
+  bool notify_shown_ = false;
+  // True when the snapshot's chat with this token is the one the phone has open.
+  bool session_is_active(const std::string& token) const;
+  // The work the character mimes while a request runs (see h_tool): 0 = none.
+  // `work_until_` bounds it, so a phone that goes quiet mid-turn does not leave
+  // him miming a search forever.
+  int8_t work_kind_ = 0;
+  uint32_t work_until_ = 0;
   // The dashboard rows as drawn: what the host sent, plus a row for every offered bot that has
   // none — so the buttons can always reach every bot, even a host that tags no rows (an older
   // plugin). `dash_cursor_` indexes THIS list.

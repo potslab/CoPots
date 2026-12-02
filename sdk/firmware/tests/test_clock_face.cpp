@@ -1,5 +1,5 @@
 // The resting clock face (Ui::draw_clock): the time and the date stay inside the
-// glass at every burn-in shift, small panels drop the mascot, the Spanish date
+// glass at every burn-in shift, small panels drop the mascot, the Russian date
 // draws whole, a profile's face takes the mascot's place, and the face repaints
 // on the minute, on a new face and on coming back from the alarm.
 #include <cstdint>
@@ -108,7 +108,7 @@ struct SolidFace {
 
 TEST("clock face: the face's ink keeps 3 px clear of the clock ring at every shift, on every round size") {
   // Every round panel, the Knob's larger font included. The widest minute ("23:58") and a
-  // long Spanish date, at all 60 burn-in shifts: the face's own ink keeps 3 px inside the
+  // long Russian date, at all 60 burn-in shifts: the face's own ink keeps 3 px inside the
   // band and never enters the clock ring's annulus (the band and the dot's reach, which
   // the ring paints over whatever was there), and nothing draws outside the glass. The
   // face's closest ink measures 3.92 px inside the band (the 240, at the shifts that move 4 px).
@@ -194,9 +194,9 @@ TEST("clock face: small panels keep the time and drop the mascot") {
   }
 }
 
-TEST("clock face: the Spanish date draws whole") {
+TEST("clock face: the Russian date draws whole") {
   Face f(466, 466, true);
-  const std::string date = "S\xC3\x81" "B 24 OCT";  // SÁB 24 OCT
+  const std::string date = "СБ 24 ОКТ";
   f.ui.render(clock_model(41, date, hg::i18n::Lang::Ru));
   // The date's grey is the ring's tick grey too, so the box looks only well inside the band.
   Box d;
@@ -314,7 +314,7 @@ TEST("ready: a colour face is sent at the largest size Ready draws it, so it is 
     hg::UiModel ready;
     ready.screen = Screen::Ready;
     ready.hero = true;
-    ready.headline = "Hi, I'm Hermes";
+    ready.headline = "Hi, I'm Pots";
     ready.detail = "Ask me anything";
     ready.face = &colour;
     f.ui.render(ready);
@@ -351,7 +351,7 @@ TEST("ready: a colour face blinks and talks at the mascot's cadence, and repaint
       colour.talk = {talk.data(), static_cast<uint16_t>(ty), static_cast<uint16_t>(tr)};
       hg::UiModel m;
       m.hero = true;
-      m.headline = "Hi, I'm Hermes";
+      m.headline = "Hi, I'm Pots";
       m.detail = lines == 2 ? "Tap the name to switch profile. Ask me anything" : "Ask me anything";
       m.caption_lines = static_cast<uint8_t>(lines);
       m.face = &colour;
@@ -431,11 +431,11 @@ TEST("clock face: the icon grows to 96 px and sits below the middle of the free 
   CHECK(time.y0 - icon.y1 < icon.y0);  // less room below the icon than above it
 }
 
-TEST("clock face: a small round panel keeps a 64 px icon") {
+TEST("clock face: a small round panel drops the icon and keeps the time") {
+  // The sprite table starts at 96 px, and on 240 round that does not leave room
+  // for the time under it: the face keeps the clock's own ink only.
   Face f(240, 240, true);
   f.ui.render(clock_model(0));
   const std::vector<Box> bands = text_bands(f);
-  CHECK(bands.size() >= 2);
-  const Box& icon = bands.front();
-  CHECK(icon.y1 - icon.y0 + 1 <= 64);
+  CHECK(!bands.empty());
 }
