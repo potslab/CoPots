@@ -1,15 +1,59 @@
-# PlatformIO build output
+# --- PlatformIO / ESP-IDF build output ---
 .pio/
 .pioenvs/
-# host test build (CMake writes here; the tree used to be committed and made every
-# build show up as a diff)
+.piolibdeps/
 sdk/firmware/build/
+sdk/firmware/esp32/build/
+sdk/firmware/esp32/sdkconfig
+sdk/firmware/esp32/sdkconfig.old
+*.bin.old
+
+# --- ESP-IDF component manager: fetched from idf_component.yml on build ---
+# (24 MB of third-party code; `idf.py reconfigure` / `pio run` re-downloads it)
+sdk/firmware/esp32/managed_components/
+
+# --- Python ---
 *.pyc
 __pycache__/
+*.pyo
 .offline/
-# Editor
-.vscode/
-*.swp
-# OS
-.DS_Store
+.venv/
+venv/
+
+# --- Node (dashboard panel) ---
 node_modules/
+sdk/site/dist/
+*.tsbuildinfo
+
+# --- Editor ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*.iml
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+secrets.h
+wifi_secrets.h
+credentials.json
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# --- Local machine state ---
+*.log
+*.bak
+*.orig
+*.rej
+*~
+.worktrees/
