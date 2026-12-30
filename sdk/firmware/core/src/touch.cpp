@@ -163,14 +163,21 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       }
       break;
     case State::Pending:
-      if (swiped_down) {
+      if (app_.menu_swipe_opens() && -dy >= cfg_.swipe_px && std::abs(dx) < -dy) {
+        // CoPots on a touchscreen: a swipe up on the idle screen is the quick UP
+        // press of the button boards — the menu (agents + Settings, or Settings
+        // alone when not connected). Swipe down stays sessions/CANCEL.
+        state_ = State::Ignored;
+        app_.open_menu();
+      } else if (swiped_down) {
         state_ = State::Swipe;
         press(Button::Cancel);
       } else if (std::abs(dx) > cfg_.slop_px || std::abs(dy) > cfg_.slop_px) {
-        // Neither a hold nor a downward swipe yet: a sideways one may open the profile grid (from
-        // right to left) or the widgets (from left to right), or page the widgets; wait for a
-        // clear swipe, else ignore.
-        if (std::abs(dx) >= std::abs(dy) && !from_clock_ &&
+        // A swipe up in progress (CoPots menu): touch panels deliver it as many
+        // small steps, so it must be allowed to reach swipe_px like a swipe down.
+        if (app_.menu_swipe_opens() && dy < 0 && std::abs(dx) < -dy) {
+          // wait for the rest of the travel
+        } else if (std::abs(dx) >= std::abs(dy) && !from_clock_ &&
             (app_.widgets_showing() || (dx < 0 ? app_.profile_swipe_opens() : app_.widgets_can_open()))) {
           state_ = State::Side;
           in_picker_ = false;

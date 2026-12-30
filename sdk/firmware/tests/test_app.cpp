@@ -6124,6 +6124,50 @@ TEST("profiles: the grid ends with a Settings cell that opens Settings, pages li
   CHECK_EQ(few.app.profile_per_page(), 4);
 }
 
+TEST("copots touch: a swipe up is the menu key (Settings offline, agents + Settings once linked)") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  // Offline (not linked yet): the menu is Settings straight away.
+  Rig r(p);
+  r.app.begin();
+  r.advance(2000);  // the boot screen times out with no network: the offline screen
+  CHECK(r.app.screen() == hg::Screen::Offline);
+  hg::TouchGestures touch(r.app);
+  // Real panels report a swipe as many small steps; walk it up 20 px at a time.
+  touch.update(true, 120, 220, r.fake.clock);
+  uint32_t ty = 220;
+  while (ty > 60) {
+    r.advance(20);
+    ty -= 20;
+    touch.update(true, 120, static_cast<int>(ty), r.fake.clock);
+  }
+  r.advance(20);
+  touch.update(false, 0, 0, r.fake.clock);
+  CHECK(r.app.settings_open());
+  // Linked with a roster: the swipe opens the agent grid, whose last cell is Settings.
+  Rig online(p);
+  online.app.begin();
+  online.app.on_transport_open();
+  online.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  online.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[{"id":"default","name":"Pots"},{"id":"ops","name":"Ops"}]})");
+  CHECK(online.app.screen() == hg::Screen::Ready);
+  hg::TouchGestures touch2(online.app);
+  touch2.update(true, 120, 220, online.fake.clock);
+  uint32_t oy = 220;
+  while (oy > 60) {
+    online.advance(20);
+    oy -= 20;
+    touch2.update(true, 120, static_cast<int>(oy), online.fake.clock);
+  }
+  online.advance(20);
+  touch2.update(false, 0, 0, online.fake.clock);
+  CHECK(online.app.profile_picker_open());
+  CHECK(!online.app.settings_open());
+  if (online.app.screen() == hg::Screen::Profiles && !online.app.model().dash.empty())
+    CHECK_EQ(online.app.model().dash.back().label, std::string("Settings"));
+}
+
 TEST("profiles: a profiles message replaces the list, and an open grid updates in place") {
   Rig r(Rig::touch_profile());
   r.fake.kv["profile_grid"] = "4";

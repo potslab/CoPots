@@ -265,6 +265,7 @@ namespace hg::i18n {
   X(TapButtonToTalk,        "tap {0} to talk") \
   X(HoldButtonToTalk,       "hold {0} to talk") \
   X(SwipeDownForSessions,   "Swipe down for sessions") \
+  X(SwipeUpForMenu,         "Swipe up for menu") \
   X(ButtonShowsSessions,    "{0} shows sessions") \
   X(LowBattery,             "Low battery: connect USB") \
   X(LowBatteryTitle,        "Low battery") \

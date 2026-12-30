@@ -30,7 +30,7 @@
 // declares it the same way).
 extern "C" void ble_store_config_init(void);
 
-#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#if CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)
 
 static const char* TAG = "hg.cophone";
 
@@ -1161,4 +1161,4 @@ bool CoPhoneLink::write_audio_tail(const uint8_t* packet, size_t len) {
 
 }  // namespace hgp
 
-#endif  // CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#endif  // CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)

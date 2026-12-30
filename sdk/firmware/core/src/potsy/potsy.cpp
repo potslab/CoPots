@@ -572,11 +572,12 @@ static uint32_t      nextIdleAt      = 4000;
 
 // ---- The work pools ---------------------------------------------------------
 // What he mimes while a request runs. Potsy's own vocabulary is the source:
-// every pose here is one he already draws, picked by what the agent is doing so
-// the animation reads as the task rather than as random fidgeting. The idle roll
-// stands down while a pool is set (see the roll's guard in tick()), so the two
-// never mix -- and the pools are deliberately disjoint from the idle flourishes
-// that carry his personality (gum, party, juggle, trip, wink, dance, nap).
+// every pose here is one he already draws. The owner asked for CHEERFUL work
+// animations: only happy poses (dance, laugh, cheer, pump, high five, wiggle,
+// selfie, howl, hug, fist) and never the angry/effort ones (GRR and STRAIN
+// share the gritted-teeth expression, and SAD, COVER, HANDS_UP, CROUCH read as
+// a problem, not as "working on it"). The idle roll stands down while a pool
+// is set (see the roll's guard in tick()), so the two never mix.
 enum class Work : uint8_t {
     NONE = 0, THINK, WEB, CALENDAR, CONTACTS, DOCS, MEDIA, CODE, MEMORY, COUNT
 };
@@ -584,38 +585,30 @@ enum class Work : uint8_t {
 // A pool is a run of poses, played in order and then round again: a sequence
 // reads as "he is doing something", a random pick reads as a twitch.
 struct WorkStep { uint8_t pose; uint16_t ms; };
-// LOOK_AROUND used to close this pool. That pose goes through Mood::SHOCKED, so
-// "thinking" came out as a panicked look over both shoulders. Effort instead:
-// hunched over it, counting it off, pushing through the hard part.
-static const WorkStep POOL_THINK[]    = {{(uint8_t)VisitPose::CROUCH, 1800},  // hunched over it
-                                         {(uint8_t)VisitPose::POINT, 1500},   // counting it off
-                                         {(uint8_t)VisitPose::STRAIN, 1500}};  // pushing through
-static const WorkStep POOL_WEB[]      = {{(uint8_t)VisitPose::STRAIN, 1600},   // reaching for a page
-                                         {(uint8_t)VisitPose::PULL, 1500},     // hauling it over
-                                         {(uint8_t)VisitPose::POINT, 1400}};   // that one
-static const WorkStep POOL_CALENDAR[] = {{(uint8_t)VisitPose::SALUTE, 1300},  // noted, chief
-                                         {(uint8_t)VisitPose::POINT, 1400},   // marking the date
-                                         {(uint8_t)VisitPose::PUMP, 1100}};   // booked
+static const WorkStep POOL_THINK[]    = {{(uint8_t)VisitPose::WIGGLE, 1400},     // happy fidget while thinking
+                                         {(uint8_t)VisitPose::FIST, 1200},       // "got it!"
+                                         {(uint8_t)VisitPose::PUMP, 1300}};      // idea!
+static const WorkStep POOL_WEB[]      = {{(uint8_t)VisitPose::HIGH_FIVE, 1300},  // hello, page!
+                                         {(uint8_t)VisitPose::WIGGLE, 1300},     // surfing along
+                                         {(uint8_t)VisitPose::CHEER, 1200}};     // found it
+static const WorkStep POOL_CALENDAR[] = {{(uint8_t)VisitPose::PUMP, 1300},      // booked!
+                                         {(uint8_t)VisitPose::HIGH_FIVE, 1200},  // high five
+                                         {(uint8_t)VisitPose::CHEER, 1300}};     // day planned
 static const WorkStep POOL_CONTACTS[] = {{(uint8_t)VisitPose::HIGH_FIVE, 1200},  // hailing someone
                                          {(uint8_t)VisitPose::HUG, 1300},
                                          {(uint8_t)VisitPose::CHEER, 1200}};
-static const WorkStep POOL_DOCS[]     = {{(uint8_t)VisitPose::PULL, 1500},    // dragging a page over
-                                         {(uint8_t)VisitPose::STRAIN, 1600},  // carrying the stack
-                                         {(uint8_t)VisitPose::BOW, 1300}};    // handing it back
-// HOWL (hands cupped round his mouth, head thrown back) reads as shouting, not
-// as making a picture or a recording, so MEDIA closes on a cheer instead.
-static const WorkStep POOL_MEDIA[]    = {{(uint8_t)VisitPose::SELFIE, 1600},  // framing the shot
-                                         {(uint8_t)VisitPose::WIGGLE, 1300},  // posing
-                                         {(uint8_t)VisitPose::CHEER, 1200}};  // got it
-// GRR (fists clenched and shaking) used to open this pool: the owner read it as
-// the character getting angry at the build, which is not what a working agent
-// should look like. Code is now all effort, no temper.
-static const WorkStep POOL_CODE[]     = {{(uint8_t)VisitPose::CROUCH, 1600},  // head down at the keys
-                                         {(uint8_t)VisitPose::POINT, 1400},   // that line there
-                                         {(uint8_t)VisitPose::PUMP, 1100}};   // it builds
-static const WorkStep POOL_MEMORY[]   = {{(uint8_t)VisitPose::FIST, 1200},    // got it
-                                         {(uint8_t)VisitPose::POINT, 1400},   // that one, I know that one
-                                         {(uint8_t)VisitPose::BOW, 1200}};    // filed away
+static const WorkStep POOL_DOCS[]     = {{(uint8_t)VisitPose::WIGGLE, 1300},     // flipping pages happily
+                                         {(uint8_t)VisitPose::FIST, 1200},       // found the note
+                                         {(uint8_t)VisitPose::LAUGH, 1300}};     // good read
+static const WorkStep POOL_MEDIA[]    = {{(uint8_t)VisitPose::SELFIE, 1600},     // framing the shot
+                                         {(uint8_t)VisitPose::WIGGLE, 1300},     // posing
+                                         {(uint8_t)VisitPose::CHEER, 1200}};     // got it
+static const WorkStep POOL_CODE[]     = {{(uint8_t)VisitPose::PUMP, 1400},      // it builds!
+                                         {(uint8_t)VisitPose::DANCE, 1400},      // happy hack
+                                         {(uint8_t)VisitPose::LAUGH, 1300}};     // green tests
+static const WorkStep POOL_MEMORY[]   = {{(uint8_t)VisitPose::FIST, 1200},       // got it
+                                         {(uint8_t)VisitPose::WIGGLE, 1300},     // digging in memory
+                                         {(uint8_t)VisitPose::PUMP, 1200}};      // remembered!
 
 static uint8_t       s_workKind    = 0;  // Work::NONE
 static uint8_t       s_workStep    = 0;  // where in the pool the next beat starts

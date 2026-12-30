@@ -46,7 +46,7 @@ endif()
 # Wi-Fi stack (esp_wifi/wpa/lwip ≈ 1.4 MB the BLE-only cube never dials).
 set(HG_COPOTS_SOURCES)
 set(HG_COPOTS_CUT)
-if(CONFIG_BT_NIMBLE_ENABLED AND CONFIG_HG_BOARD_XIAOZHI_CUBE_154)
+if(CONFIG_BT_NIMBLE_ENABLED AND (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 OR CONFIG_HG_BOARD_LCDWIKI_ES3C28P))
     list(APPEND HG_COPOTS_SOURCES "port_cophone.cpp")
     list(APPEND HG_COPOTS_CUT "port_ws.cpp" "port_ble.cpp" "port_wifi.cpp" "port_wifi_setup.cpp")
 endif()

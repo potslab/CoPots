@@ -1190,6 +1190,20 @@ bool App::profile_swipe_opens() const {
          can_switch_profile();
 }
 
+bool App::open_menu() {
+  // The grid carries the Settings cell too, so on a copots build it IS the menu:
+  // agent or settings. Without a roster (or not connected) Settings opens directly.
+  if (!agent_profiles_.empty() && can_switch_profile()) return open_profile_picker();
+  return open_settings();
+}
+
+bool App::menu_swipe_opens() const {
+  return profile_.copots && profile_.touch_screen && !display_sleeping_ && overlay_ == Overlay::None &&
+         !settings_open() && !prompt_showing() && !alarm_ && !phone_pairing_ && !wifi_setup_open() &&
+         !camera_open_ && mode_ == Mode::Idle &&
+         (model_.screen == Screen::Ready || model_.screen == Screen::Offline);
+}
+
 int App::profile_per_page() const { return ui_ && profile_picker_open() ? ui_->profile_per_page(model_) : 0; }
 
 bool App::profile_page_step(int dir) {
@@ -2475,8 +2489,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
           if (quick) {
             // The grid carries the Settings cell too, so on a copots build it IS
             // the menu: agent or settings, one press away.
-            if (!agent_profiles_.empty()) open_profile_picker();
-            else open_settings();
+            open_menu();
           }
           else {
             page_at_ = now() + kManualScrollPauseMs;
@@ -3698,7 +3711,8 @@ void App::update_model() {
     if (profile_.ble_only) {
       m.headline = tr(Msg::PotsOffline);
       m.detail.clear();
-      m.hint = tr(Msg::PotsPairHint);
+      m.hint = profile_.copots && profile_.touch_screen ? std::string(tr(Msg::SwipeUpForMenu))
+                                                        : tr(Msg::PotsPairHint);
     } else {
       m.headline = tr(Msg::NoNetwork);
       m.detail = network_detail_.empty() ? std::string(tr(Msg::WaitingForWifi)) : network_detail_;
@@ -3929,14 +3943,18 @@ void App::update_model() {
       const bool sessions = dashboard_ready_ && can_open_dashboard() && reply_.empty();
       if (sessions)
         m.detail = profile_.touch_screen ? std::string(tr(Msg::SwipeDownForSessions)) : tr(Msg::ButtonShowsSessions, {cancel});
+      // A CoPots touchscreen has no UP key: a swipe up on the idle screen opens
+      // the same menu (agents + Settings, or Settings alone when not connected).
+      const bool menu_hint = profile_.copots && profile_.touch_screen;
       // A running timer's time left is the caption's line (after the profile hint, when there is one).
       const bool timing = timer_running_;
       if (timing) m.detail = tr(Msg::TimerLeft, {timer_left_text()});
+      if (menu_hint && !timing) m.detail = tr(Msg::SwipeUpForMenu);
       if (switching) {
         // In tap-to-talk mode a tap records, so the name is no target there, unless the touchscreen doesn't talk.
         m.name_target = profile_.touch_screen && (talk_mode_ == TalkMode::Hold || !touch_talk_);
         m.detail = tr(profile_.touch_screen ? Msg::ProfileSwipe : Msg::ProfileInSettings) +
-                   ((sessions || timing) ? "\n" + m.detail : "");
+                   ((sessions || timing || menu_hint) ? "\n" + m.detail : "");
         m.caption_lines = 2;
       }
       if (interpret_) {  // who speaks next and into what, in place of the greeting

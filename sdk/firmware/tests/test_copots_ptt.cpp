@@ -711,7 +711,25 @@ TEST("copots: stock Pots tts.state drives a whole App turn (turn.start, reply, a
   // The next turn is numbered on: the App matches turn.end against its own id.
   r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
   CHECK(r.app_text.back().find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text.back().find("\"rate\":16000") != std::string::npos);
   CHECK(r.app_text[r.app_text.size() - 2].find("\"turn\":\"2\"") != std::string::npos);
+}
+
+TEST("copots: the reply stream opens at the speaker's rate, not a fixed 16 kHz") {
+  // A codec board (ES8311) runs at 24 kHz only; CodecSpeaker::begin refuses a
+  // 16 kHz stream, so a phone TTS reply would never play there. The bridge asks
+  // the App for the rate the speaker really runs at; the App's Opus decoder
+  // resamples the phone's 16 kHz packets to it.
+  Rig r;
+  r.secure();
+  r.link_up();
+  r.app_text.clear();
+  r.bridge.set_out_rate(24000);
+  r.bridge.on_link_text(R"({"type":"tts","state":"start"})");
+  CHECK_EQ(r.app_text.size(), size_t(2));
+  CHECK(r.app_text[1].find("\"audio.start\"") != std::string::npos);
+  CHECK(r.app_text[1].find("\"rate\":24000") != std::string::npos);
+  CHECK(r.app_text[1].find("\"format\":\"opus\"") != std::string::npos);
 }
 
 TEST("copots: stock Pots stt chunks append into one transcript") {

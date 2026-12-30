@@ -245,6 +245,7 @@ const Entry kRussian[] = {
     {Msg::TapButtonToTalk, "тапни {0}, чтобы говорить"},
     {Msg::HoldButtonToTalk, "держи {0}, чтобы говорить"},
     {Msg::SwipeDownForSessions, "Свайп вниз — сессии"},
+    {Msg::SwipeUpForMenu, "Свайп вверх — меню"},
     {Msg::ButtonShowsSessions, "{0} — сессии"},
     {Msg::LowBattery, "Мало заряда: подключи USB"},
     {Msg::LowBatteryTitle, "Мало заряда"},

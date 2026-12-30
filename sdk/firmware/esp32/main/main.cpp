@@ -19,7 +19,7 @@
 #include "hg/touch.hpp"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
-#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#if CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)
 #include "port_cophone.hpp"
 #endif
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B || CONFIG_HG_BOARD_CORES3
@@ -38,7 +38,7 @@ const char* TAG = "hg.main";
 // BLE link instead of the gateway WebSocket. One BT host per chip: the cube's
 // board profile leaves the phone companion link off (board.bluetooth=false),
 // so CoPhoneLink owns the NimBLE host.
-#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#if CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)
 #define HG_COPOTS_TARGET 1
 #else
 #define HG_COPOTS_TARGET 0
@@ -758,6 +758,12 @@ extern "C" void app_main(void) {
   if (hal.speaker == &g_codec_speaker) profile.speaker_rate = hgp::CodecAudio::kRate;
   profile.tailnet = hgp::TailnetLink::supported();
   profile.sd_log = board.sd.enabled;
+#endif
+#if HG_COPOTS_TARGET
+  // The bridge's synthetic audio.start requests the rate the speaker runs at:
+  // the codec boards (ES8311) take 24 kHz only, the phone's Opus is 16 kHz
+  // and the decoder resamples on the fly.
+  g_bridge.set_out_rate(profile.speaker_rate);
 #endif
 
 #if CONFIG_HG_BOARD_ESP32_CYD

@@ -443,7 +443,7 @@ void PttBridge::on_link_text(std::string_view payload) {
       Value s = Value::object();
       s.set("type", "audio.start");
       s.set("stream", static_cast<int64_t>(in_stream_));
-      s.set("rate", int64_t(16000));
+      s.set("rate", static_cast<int64_t>(out_rate_));
       s.set("format", "opus");
       on_text(s.dump());
       return;

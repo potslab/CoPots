@@ -217,6 +217,12 @@ class App {
   void profile_cursor_select();
   // Whether a sideways swipe that starts now opens the grid: the Ready screen, with profiles to switch to.
   bool profile_swipe_opens() const;
+  // The menu (CoPots): on button boards a quick UP press, on a touchscreen a swipe
+  // up on the Ready or Offline screen. Agents and Settings when the phone has
+  // offered a roster, Settings alone otherwise (not connected yet).
+  bool open_menu();
+  // Whether a swipe up that starts now opens that menu.
+  bool menu_swipe_opens() const;
   // Turns the grid's page: +1 the next, -1 the previous, wrapping around.
   bool profile_page_step(int dir);
   // Profiles a page of the open grid holds on this panel (0: the grid is closed).

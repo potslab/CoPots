@@ -269,6 +269,12 @@ class PttBridge final : public Transport {
   // Forgetting the phone: the gate closes, the keys are gone (the port
   // clears its own NVS bond after calling this).
   void forget();
+  // The rate the App opens the reply stream at: the board's speaker rate.
+  // Opus packets carry their own source rate (the phone encodes 16 kHz); the
+  // App's decoder resamples them, but a codec board's speaker takes 24 kHz
+  // only (CodecSpeaker::begin refuses anything else), so the bridge asks the
+  // App for the rate the speaker really runs at.
+  void set_out_rate(uint32_t rate) { out_rate_ = rate ? rate : 16000; }
   // Keepalive, called from the port's tick. The App drops a session after
   // 3×heartbeat of silence (app.cpp) and the stock Pots pings nobody, so the
   // bridge stands in the server role: a TEXT ping the App answers with a pong
@@ -319,6 +325,7 @@ class PttBridge final : public Transport {
   // The turn the phone's TTS is speaking: stock Pots sends no turn id, so the
   // bridge numbers turns itself and the App matches turn.end against it.
   uint32_t turn_seq_ = 0;
+  uint32_t out_rate_ = 16000;  // the speaker rate the App opens the reply stream at
   std::string turn_id_;
   std::string reply_acc_;      // the reply chunks accumulated from sentence_start
 };

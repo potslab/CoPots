@@ -14,7 +14,7 @@ struct OpusEncoder;  // libopus (opus.h); only port_cophone.cpp includes it
 #include "hg/copots.hpp"
 #include "hg/hal.hpp"
 
-#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#if CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)
 
 #include <atomic>
 #include <functional>
@@ -209,4 +209,4 @@ class CoPhoneLink final : public hg::copots::Link {
 
 }  // namespace hgp
 
-#endif  // CONFIG_BT_NIMBLE_ENABLED && CONFIG_HG_BOARD_XIAOZHI_CUBE_154
+#endif  // CONFIG_BT_NIMBLE_ENABLED && (CONFIG_HG_BOARD_XIAOZHI_CUBE_154 || CONFIG_HG_BOARD_LCDWIKI_ES3C28P)
