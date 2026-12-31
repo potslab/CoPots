@@ -147,18 +147,14 @@ inline uint8_t wrapTextRU(TFT_eSPI& t, const char* text, int maxW, char lines[][
 
 inline void showToast(const char*, const char*, uint16_t, uint32_t = 1500) {}
 
-// The CHROME WING flock wing: v1 draws the plain wing disc instead.
-inline void drawWing(TFT_eSPI& t, float sx, float sy, float len, float angDeg,
-                     float flap, float width, uint8_t,
-                     uint16_t body, uint16_t, float, float, uint16_t = 0xD6DB) {
-  float a = angDeg * 3.14159265f / 180.0f;
-  float fx = sx + std::cos(a) * len;
-  float fy = sy + std::sin(a) * len + flap;
-  t.drawWideLine(sx, sy, fx, fy, width, body);
-  t.fillCircle(static_cast<int>(fx), static_cast<int>(fy), static_cast<int>(width / 2), body);
-}
+// The CHROME WING flock wing (toasters) and Potsy's cape wings: the full
+// PotsWatch implementation lives in potswatch_bg.cpp now.
+void drawWing(TFT_eSPI& t, float sx, float sy, float len, float angDeg,
+              float flap, float width, uint8_t ndiv,
+              uint16_t body, uint16_t edge, float curl, float lift,
+              uint16_t shade = 0xD6DB);
 
-// Background easter-egg hooks: no backgrounds in this port, nothing pending.
+// Background easter-egg hooks: no backdrop taps in this port, nothing pending.
 inline bool    consumeEyeCatch()      { return false; }
 inline bool    consumeLodgeKnock()    { return false; }
 inline bool    consumeOwlReek()       { return false; }
@@ -166,7 +162,11 @@ inline bool    consumeToasterCatch()  { return false; }
 inline bool    consumeToasterPetCatch() { return false; }
 inline bool    consumeSharkCatch()    { return false; }
 inline bool    consumeRedGlyph()      { return false; }
-inline uint8_t consumeXyzzy()         { return 0; }
-inline void    setRedGlyph(bool)      {}
+// The terminal's XYZZY line is drawn by the ported renderer itself.
+uint8_t consumeXyzzy();
+// The rain's red glyph target (a PotsWatch tap-to-unlock hook). CoPots has
+// no tap on the backdrop; potsy.cpp may still call this, so it is a no-op
+// declared here and defined with the rain port.
+void setRedGlyph(bool on);
 
 }  // namespace Theme

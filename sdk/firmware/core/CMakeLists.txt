@@ -24,7 +24,7 @@ set(HG_CORE_SOURCES
     src/mascot_data.cpp
     src/potsy/potsy.cpp
     src/potsy/glue.cpp
-    src/potsy/rain.cpp
+    src/potsy/potswatch_bg.cpp
     src/protocol.cpp
     src/qr.cpp
     src/rich_text.cpp
@@ -49,7 +49,8 @@ if(ESP_PLATFORM)
   # requirements scan includes this file in script mode, where this command is
   # banned; only the real configure pass sets the property.
   if(NOT CMAKE_SCRIPT_MODE_FILE)
-    set_source_files_properties(src/potsy/potsy.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error")
+    # Both are vendored (PotsCharm / PotsWatch) and keep their upstream warnings.
+    set_source_files_properties(src/potsy/potsy.cpp src/potsy/potswatch_bg.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error")
   endif()
   idf_component_register(SRCS ${HG_CORE_SOURCES}
                          INCLUDE_DIRS include third_party/qrcode src/potsy)

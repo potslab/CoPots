@@ -1429,6 +1429,12 @@ static const char* const BG_LINES[][3] = {
     /* TOASTERS  */ { "Flying toasters. A classic.", "Nobody needs that much toast airborne.", "After Dark energy today." },
     /* FIREFLIES */ { "Fireflies out tonight. Nice.", "Little lights, big ambiance.", "They're not surveillance. I checked." },
     /* BLACK     */ { "Nothing on the walls today.", "Just us and the dark. Suits me.", "Minimalist phase. It happens." },
+    /* AQUARIUM  */ { "Fish again. Nobody asked them.", "They look busy. They are not.", "Bubbles. Riveting television." },
+    /* TERMINAL  */ { "Log lines scrolling. Very official.", "It prints, therefore it is.", "Still no root password on the wall." },
+    /* FIRE      */ { "Warm in here. Suspiciously warm.", "I could toast something on that.", "Fire: the original screensaver." },
+    /* SNOWFALL  */ { "Snow on a ski hill. Cozy.", "Somebody's going to eat it.", "Winter, but make it pixels." },
+    /* SPECTRUM  */ { "Gibson corridor. Peak cinema.", "My spectrum says you're staring.", "The city is a grid. So am I." },
+    /* SYNTHWAVE */ { "Sunset and a grid. Classic.", "The sun never actually sets here.", "Somewhere a synth is playing." },
 };
 static_assert(sizeof(BG_LINES) / sizeof(BG_LINES[0]) == Settings::BACKGROUND_COUNT,
               "BG_LINES must have exactly one row per Settings::Background value -- "
