@@ -111,6 +111,8 @@ TEST("Backgrounds: a banded framebuffer renders the same frame as one pass") {
     std::vector<uint16_t> bot(static_cast<size_t>(w) * (h - split), kSentinel);
     hg::Canvas ctop(top.data(), w, h, false, w, 0, split);
     hg::Canvas cbot(bot.data(), w, h, false, w, split, h - split);
+    ctop.set_clip_rows(0, split);   // the real banded panel sets the visible rows
+    cbot.set_clip_rows(split, h);
     potsy_glue::paint_background(ctop, 0, 0, w, h, 3040);  // advances the frame
     potsy_glue::paint_background(cbot, 0, 0, w, h, 3040);  // same frame, other window
     std::vector<uint16_t> full(static_cast<size_t>(w) * h, kSentinel);

@@ -75,7 +75,7 @@ class DetectionEngine {
 };
 
 uint8_t DetectionEngine::channelActivity(uint8_t channel) const {
-  const uint32_t t = millis() / 90u;
+  const uint32_t t = s_sceneNow / 90u;  // frame clock, not wall time: one frame renders alike in every pass
   uint32_t h = (static_cast<uint32_t>(channel) + 1u) * 0x9e3779b9u;
   h ^= t * 0x85ebca6bu;
   h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
@@ -6509,6 +6509,15 @@ void drawSnowfall(TFT_eSPI& t, uint32_t now, int yStart, int yEnd) {
             }
         }
     }
+    // Tracks cut this frame: the bank was painted before the riders stepped,
+    // so lay down the fresh cuts now (before the riders) so one frame already
+    // shows its own track. Without this the banded cache (one draw per frame)
+    // and a single-pass board disagree by the new cuts for a frame.
+    for (uint8_t i = 0; i < SNOW_COLS; i++) {
+        if (!s_trackD[i]) continue;
+        const int x0 = i * w / SNOW_COLS, gy = groundAt(x0 + colW / 2);
+        if (gy < yBot) t.fillRect(x0, gy + 4, colW, 2, trackC);
+    }
     for (uint8_t k = 0; k < RIDER_N; k++) {
         const Rider& r = s_rid[k];
         if (!r.live) continue;
@@ -8440,6 +8449,7 @@ bool paint_scene(hg::Canvas& c, int x, int y, int w, int h, uint32_t now_ms) {
   }
   if (advance) {
     hg::Canvas cc(cache, cw, ch, false);
+    cc.fill_rect(0, 0, cw, ch, Theme::BG);  // no ghost pixels from a scene that skips any
     TFT_eSPI t(&cc);
     Theme::draw_active_background(t, now_ms, y, y + h, engine, true);
   }
