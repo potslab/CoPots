@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -467,6 +468,10 @@ class App {
   bool wake_recording_ = false;
   bool wake_rec_mic_ = false;
   uint32_t wake_rec_ui_at_ = 0;
+  std::atomic<bool> wake_hit_{false};
+  static void wake_monitor_trampoline(void* ctx, const int16_t* samples, size_t count);
+  void wake_monitor_feed(const int16_t* samples, size_t count);
+  void wake_word_stop_monitor();
   void wake_word_tick();
   void wake_word_start_record();
   void wake_word_cancel_record();

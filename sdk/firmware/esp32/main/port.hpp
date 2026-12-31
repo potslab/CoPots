@@ -523,6 +523,12 @@ class CodecMic final : public hg::AudioIn {
   bool begin(esp_codec_dev_handle_t dev, bool rmnm, const CodecAudio::MicLink& link);
   bool start(uint32_t sample_rate) override;
   void stop() override { capturing_ = false; }
+  bool set_monitor(hg::AudioIn::MonitorCallback cb, void* ctx) override {
+    std::lock_guard<std::mutex> lock(monitor_mu_);
+    monitor_ = cb;
+    monitor_ctx_ = ctx;
+    return true;
+  }
 
  private:
   static void task(void* arg);
@@ -532,6 +538,9 @@ class CodecMic final : public hg::AudioIn {
   bool rmnm_ = false;
   int16_t* raw_ = nullptr;
   std::atomic<bool> capturing_{false};
+  std::mutex monitor_mu_;
+  hg::AudioIn::MonitorCallback monitor_ = nullptr;
+  void* monitor_ctx_ = nullptr;
 };
 
 class CodecSpeaker final : public hg::AudioOut {

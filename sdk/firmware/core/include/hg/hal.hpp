@@ -70,6 +70,18 @@ class Display {
 // `sample_rate` via App::on_mic_samples() until stop().
 class AudioIn {
  public:
+  // Optional low-latency monitoring path: while a callback is registered the
+  // port hands it each microphone chunk directly (from its audio task) instead
+  // of posting it to the shared event queue. Used for continuous wake-word
+  // listening so idle monitoring cannot build a backlog of stale audio ahead
+  // of touch/console events. set_monitor(nullptr, nullptr) waits for any
+  // in-flight callback before returning.
+  using MonitorCallback = void (*)(void* ctx, const int16_t* samples, size_t count);
+  virtual bool set_monitor(MonitorCallback cb, void* ctx) {
+    (void)cb;
+    (void)ctx;
+    return false;
+  }
   virtual ~AudioIn() = default;
   virtual bool start(uint32_t sample_rate) = 0;
   virtual void stop() = 0;

@@ -3173,7 +3173,9 @@ void App::start_listening(bool hands_free) {
   dismiss_overlay();
   if (alarm_) dismiss_alarm();
   // The ambient session may already have the microphone open: starting it a
-  // second time is the port's error, not a new recording.
+  // second time is the port's error, not a new recording. The wake monitor
+  // gives the open microphone back to the normal event path.
+  if (wake_mic_ && hal_.mic) hal_.mic->set_monitor(nullptr, nullptr);
   if (!ambient_mic_ && !wake_mic_ && (!hal_.mic || !hal_.mic->start(profile_.mic_rate))) {
     set_hint_flash(tr(i18n::Msg::MicUnavailable));
     return;
@@ -3462,8 +3464,28 @@ void App::cancel_turn() {
   set_hint_flash(tr(i18n::Msg::Cancelled));
 }
 
+void App::wake_monitor_trampoline(void* ctx, const int16_t* samples, size_t count) {
+  if (ctx) static_cast<App*>(ctx)->wake_monitor_feed(samples, count);
+}
+
+void App::wake_monitor_feed(const int16_t* samples, size_t count) {
+  if (!wake_word_.has_template()) return;
+  if (wake_word_.feed(samples, count, now())) wake_hit_.store(true, std::memory_order_relaxed);
+}
+
+void App::wake_word_stop_monitor() {
+  if (hal_.mic) hal_.mic->set_monitor(nullptr, nullptr);
+  wake_mic_ = false;
+}
+
 void App::wake_word_tick() {
   const uint32_t t = now();
+  if (wake_hit_.exchange(false, std::memory_order_relaxed)) {
+    if (wake_mic_ && can_talk() && mode_ == Mode::Idle && !settings_open() && !prompt_showing() &&
+        !choice_showing() && overlay_ == Overlay::None && !camera_open_ && !alarm_ && !face_down_ &&
+        phase_ == Phase::Online && ota_ == Ota::Idle)
+      wake_word_trigger();
+  }
   if (wake_recording_) {
     const WakeWord::RecordResult r = wake_word_.record_tick(t);
     if (r != WakeWord::RecordResult::Running) {
@@ -3479,22 +3501,33 @@ void App::wake_word_tick() {
   const bool want = wake_word_enabled() && can_talk() && mode_ == Mode::Idle && !settings_open() &&
                     !prompt_showing() && !choice_showing() && overlay_ == Overlay::None && !camera_open_ &&
                     !alarm_ && !face_down_ && phase_ == Phase::Online && ota_ == Ota::Idle;
+  if (wake_mic_ && ambient_mic_) {
+    // Ambient capture owns the continuous microphone now: drop the monitor so
+    // its chunks go through the shared event path for both consumers.
+    wake_word_stop_monitor();
+  }
   if (want && !wake_mic_ && !ambient_mic_) {
+    wake_word_.reset_live();
+    wake_hit_.store(false, std::memory_order_relaxed);
+    // Prefer the monitor callback: no event-queue backlog while idle. Ports
+    // without it fall back to feeding wake samples in on_mic_samples().
+    hal_.mic->set_monitor(&App::wake_monitor_trampoline, this);
     if (hal_.mic->start(profile_.mic_rate)) {
       wake_mic_ = true;
-      wake_word_.reset_live();
+    } else {
+      hal_.mic->set_monitor(nullptr, nullptr);
     }
   } else if (!want && wake_mic_) {
+    wake_word_stop_monitor();
     if (mode_ != Mode::Listening && hal_.mic) hal_.mic->stop();
-    wake_mic_ = false;
   }
 }
 
 void App::wake_word_start_record() {
   if (!profile_.copots || !hal_.mic || wake_recording_) return;
   if (wake_mic_) {
+    wake_word_stop_monitor();
     hal_.mic->stop();
-    wake_mic_ = false;
   }
   bool opened = false;
   if (!ambient_mic_) {

@@ -277,7 +277,13 @@ void CodecMic::task(void* arg) {
       if (mic->rmnm_) hg::ws185_mono(mic->raw_, chunk, kMicChunk);
       return true;
     }
-    void deliver(const int16_t* chunk) { events::post(EventType::Mic, chunk, kMicChunk * sizeof(int16_t)); }
+    void deliver(const int16_t* chunk) {
+      // The lock is held across the callback: set_monitor(nullptr) waits for
+      // an in-flight wake-word feed before the app can reuse the detector.
+      std::lock_guard<std::mutex> lock(mic->monitor_mu_);
+      if (mic->monitor_) mic->monitor_(mic->monitor_ctx_, chunk, kMicChunk);
+      else events::post(EventType::Mic, chunk, kMicChunk * sizeof(int16_t));
+    }
     void wait() { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)); }
     void pause() { vTaskDelay(pdMS_TO_TICKS(10)); }
   } ops{self};
