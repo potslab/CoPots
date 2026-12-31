@@ -29,8 +29,13 @@ inline uint32_t potsy_micros() {
 #endif
 
 // Arduino random(a, b): a xorshift PRNG, seeded once from the wall clock.
-inline long potsy_random(long howbig) {
+inline uint32_t& potsy_random_state() {
   static uint32_t s = 0;
+  return s;
+}
+inline void potsy_random_seed(uint32_t seed) { potsy_random_state() = seed ? seed : 1u; }
+inline long potsy_random(long howbig) {
+  uint32_t& s = potsy_random_state();
   if (!s) s = static_cast<uint32_t>(potsy_micros()) | 1u;
   s ^= s << 13;
   s ^= s >> 17;

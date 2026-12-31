@@ -17,10 +17,20 @@
 namespace Settings {
 
     enum class Background : uint8_t {
-        DIGITAL = 0, STARFIELD = 1, TOASTERS = 2,
-        FIREFLIES = 3, BLACK = 4
+        // The five values CoPots shipped first. Their numbers are saved in NVS
+        // as a raw byte, so they must never move: a device that picked
+        // STARFIELD has 1 stored, and renumbering would silently switch it.
+        DIGITAL = 0, STARFIELD = 1, TOASTERS = 2, FIREFLIES = 3, BLACK = 4,
+        // The PotsWatch-CYD scenes, appended: old devices keep their value.
+        AQUARIUM = 5, TERMINAL = 6, FIRE = 7, SNOWFALL = 8, SPECTRUM = 9,
+        SYNTHWAVE = 10
     };
-    static constexpr uint8_t BACKGROUND_COUNT = 5;
+    static constexpr uint8_t BACKGROUND_COUNT = 11;
+
+    // Every background is reachable from the settings row here (PotsWatch
+    // hides BLACK behind its boring mode). Declared for the ported scenes,
+    // which ask before drawing a target only some values have.
+    constexpr bool backgroundSelectable(Background) { return true; }
 
     // DIGITAL is the DIGITAL-rain renderer (potsy glue's rain.cpp); the other
     // values are their own animated scenes (the paint_* renderers in

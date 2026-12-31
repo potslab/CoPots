@@ -168,6 +168,12 @@ class TFT_eSPI {
   }
 
   // ---- text (the hg 5x7 font, via Canvas::text) ----
+  // `textfont` is PotsWatch's TFT_eSPI font selector (1 = GLCD 5x7, 2 = the
+  // 16 px face). The hg font is the only face this port has, so the selector
+  // is kept for source compatibility and only its cell height differs.
+  uint8_t textfont = 1;
+  void setTextFont(uint8_t f) { textfont = f < 1 ? 1 : f; }
+  int16_t fontHeight() const { return static_cast<int16_t>((textfont >= 2 ? 16 : 8) * textsize_); }
   void setTextSize(uint8_t s) { textsize_ = s < 1 ? 1 : s; }
   uint8_t textWidthUnit() const { return textsize_; }
   void setTextDatum(int) {}  // TL datum is what everything here uses
