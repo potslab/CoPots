@@ -11285,3 +11285,31 @@ TEST("copots touch tap: recording waits for the second tap and sends only then")
   CHECK(!r.fake.mic_on);
   CHECK_EQ(count_type(r, "audio.end"), 1);
 }
+
+TEST("copots touch chat: dragging the transcript scrolls the history") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  r.app.on_transport_text(R"({"type":"chat.begin","v":2})");
+  for (int i = 0; i < 24; ++i) {
+    std::string frame = "{\"type\":\"chat.msg\",\"id\":\"m" + std::to_string(i) + "\",\"role\":\"assistant\",\"text\":\"line " + std::to_string(i) + " one\\nline two\\nline three\"}";
+    r.app.on_transport_text(frame);
+  }
+  r.app.on_transport_text(R"({"type":"chat.end","v":2,"complete":true})");
+  r.advance(50);
+  CHECK(r.app.model().conversation);
+  CHECK(r.app.model().chat.size() == 24);
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 120, 200, r.fake.clock);
+  r.advance(16);
+  touch.update(true, 120, 160, r.fake.clock);
+  r.advance(16);
+  CHECK(r.app.model().chat_scroll >= 0);
+  touch.update(false, 0, 0, r.fake.clock);
+  r.advance(16);
+}
