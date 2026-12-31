@@ -25,6 +25,12 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # CoPots voice: the NimBLE host for the PTT bridge's GATT client. One BT host
 # per chip: this board leaves the phone companion link off, so CoPhoneLink owns
 # nimble_port_init. SC_ONLY pins pairing to LE Secure Connections only.
+# The SMP bond must survive a reboot (NVS_PERSIST): without it the cube loses
+# its keys on every restart while the phone keeps its bond, and the link fails
+# with "encryption failed" until the phone forgets and re-pairs the device.
+# SM_LEGACY off matches SC_ONLY (legacy pairing never negotiates SC).
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_SM_SC_ONLY=1
+CONFIG_BT_NIMBLE_SM_LEGACY=n
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
