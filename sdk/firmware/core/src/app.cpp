@@ -212,6 +212,10 @@ const App::Route App::kRoutes[] = {
     {"notice", &App::h_notice},           {"error", &App::h_error},
     {"transcript", &App::h_transcript},   {"prompt", &App::h_prompt},
     {"sessions", &App::h_sessions},       {"history", &App::h_history},
+    {"caps", &App::h_caps},               {"chat.begin", &App::h_chat_begin},
+    {"chat.msg", &App::h_chat_msg},       {"chat.tools", &App::h_chat_tools},
+    {"chat.rich", &App::h_chat_rich},     {"chat.image", &App::h_chat_image},
+    {"chat.end", &App::h_chat_end},
     {"notify", &App::h_notify},           {"tool", &App::h_tool},
     {"filler", &App::h_filler},
     {"prompt.close", &App::h_prompt_close}, {"ambient", &App::h_ambient},
@@ -248,7 +252,10 @@ void App::load_settings() {
   name_ = setting("name", profile_.default_name);
   server_url_ = setting("server", profile_.default_server_url);
   access_token_ = setting("token", profile_.default_access_token);
-  talk_mode_ = setting("talk_mode", "hold") == "tap" ? TalkMode::Tap : TalkMode::Hold;
+  {
+    const std::string tm = setting("talk_mode", "hold");
+    talk_mode_ = tm == "tap" ? TalkMode::Tap : tm == "handsfree" ? TalkMode::HandsFree : TalkMode::Hold;
+  }
   int vol = std::atoi(setting("volume", "70").c_str());
   volume_ = static_cast<uint8_t>(std::max(0, std::min(100, vol)));
   if (hal_.speaker) hal_.speaker->set_volume(volume_);
@@ -705,7 +712,7 @@ void App::send_hello() {
   if (profile_.has_cancel_button) inputs.push("cancel");
   if (profile_.has_scroll_buttons) inputs.push("up").push("down");
   caps.set("inputs", inputs);
-  caps.set("talk_mode", talk_mode_ == TalkMode::Tap ? "tap" : "hold");
+  caps.set("talk_mode", talk_mode_ == TalkMode::Tap ? "tap" : talk_mode_ == TalkMode::HandsFree ? "handsfree" : "hold");
   if (ui_ && can_open_dashboard()) {
     json::Value dash = json::Value::object();
     dash.set("v", can_page_widgets() ? kDashboardVersion : 1).set("rows", ui_->dash_rows());
@@ -767,9 +774,19 @@ void App::send_hello() {
   if (!access_token_.empty()) hello.set("token", access_token_);
   if (display_sleeping_) hello.set("display_sleeping", true);
   send(hello);
+  if (profile_.copots) send_caps();
   sensors_dirty_ = false;
   display_sleep_sent_ = display_sleeping_;
 }
+
+void App::send_caps() {
+  if (!profile_.copots) return;
+  json::Value c = proto::message("caps");
+  c.set("chat_v2", 1);
+  send(c);
+}
+
+void App::h_caps(const json::Value&) { send_caps(); }
 
 void App::on_transport_text(std::string_view text) {
   last_rx_ = now();
@@ -1193,6 +1210,7 @@ bool App::profile_swipe_opens() const {
 bool App::open_menu() {
   // The grid carries the Settings cell too, so on a copots build it IS the menu:
   // agent or settings. Without a roster (or not connected) Settings opens directly.
+  handsfree_loop_ = false;
   if (!agent_profiles_.empty() && can_switch_profile()) return open_profile_picker();
   return open_settings();
 }
@@ -1331,6 +1349,11 @@ void App::turn_takes_screen() {
 void App::h_turn_start(const json::Value& m) {
   wake_display();
   turn_takes_screen();
+  if (!chat_.empty() && chat_.back().role == ChatRole::User) chat_.back().streaming = false;
+  if (!turn_timer_on_) {
+    turn_timer_on_ = true;
+    turn_timer_start_ = now();
+  }
   active_turn_ = m["turn"].as_string();
   turn_done_ = false;
   turn_started_ = true;
@@ -1356,6 +1379,9 @@ void App::h_turn_end(const json::Value& m) {
   const std::string& turn = m["turn"].as_string();
   if (!active_turn_.empty() && !turn.empty() && turn != active_turn_) return;
   turn_done_ = true;
+  turn_timer_on_ = false;
+  if (!reply_.empty()) chat_note_assistant_live(reply_, true);
+  else if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) chat_.back().streaming = false;
   last_turn_rx_ = now();
   work_kind_ = 0;  // the request is over: the character goes back to idling
   notify_shown_ = false;  // the turn that followed the message has ended
@@ -1420,6 +1446,7 @@ void App::h_status(const json::Value& m) {
 void App::h_transcript(const json::Value& m) {
   // What speech-to-text heard; shown as the user's line while Pots works.
   user_echo_ = m["text"].as_string();
+  chat_note_user_live(user_echo_);
   last_turn_rx_ = now();
   if (status_ == "Sending...") status_.clear();
 }
@@ -1452,6 +1479,29 @@ void App::h_sessions(const json::Value& m) {
 
 void App::h_history(const json::Value& m) {
   if (!profile_.copots) return;
+  const bool answering = mode_ == Mode::Listening || rec_on_;
+  if (conversation_ui()) {
+    // Touch transcript: the phone mirrors the active chat; keep it as bubbles
+    // instead of the old full-screen card.
+    chat_clear();
+    const json::Value& items = m["items"];
+    for (size_t i = 0; i < items.size(); ++i) {
+      const json::Value& it = items[i];
+      const std::string& t = it["t"].as_string();
+      if (t.empty()) continue;
+      ChatLine line;
+      line.role = it["r"].as_int(1) == 0 ? ChatRole::User : ChatRole::Assistant;
+      line.text = t;
+      chat_.push_back(std::move(line));
+    }
+    chat_scroll_ = -1;
+    if (session_pending_) {
+      session_pending_ = false;
+      if (!answering) set_hint_flash(tr(i18n::Msg::CopotsSwitched));
+      request_sessions();
+    }
+    return;
+  }
   // The phone mirrors the loaded chat (CoPhoneDialog.kt sendHistory); role 0 is
   // the user's line. Showing it is the switch's visible effect.
   std::string body;
@@ -1475,7 +1525,6 @@ void App::h_history(const json::Value& m) {
   // A switch the cube made on its own, right before a recording (a message
   // arrived from another chat): the transcript is not shown — the recording
   // owns the screen and must not be covered by a card mid-utterance.
-  const bool answering = mode_ == Mode::Listening || rec_on_;
   if (!answering) {
     page_at_ = now() + page_dwell_ms();
     overlay_ = Overlay::Card;
@@ -1486,6 +1535,269 @@ void App::h_history(const json::Value& m) {
     if (!answering) set_hint_flash(tr(i18n::Msg::CopotsSwitched));
     request_sessions();  // the list's active marking comes from Pots, not from us
   }
+}
+
+void App::chat_clear() {
+  chat_.clear();
+  chat_images_rx_.clear();
+  chat_image_bufs_.clear();
+  chat_scroll_ = -1;
+}
+
+ChatLine* App::chat_line_by_id(const std::string& id) {
+  if (id.empty()) return nullptr;
+  for (auto it = chat_.rbegin(); it != chat_.rend(); ++it)
+    if (it->id == id) return &*it;
+  return nullptr;
+}
+
+void App::chat_note_user_live(const std::string& text) {
+  if (!conversation_ui() || text.empty()) return;
+  if (!chat_.empty() && chat_.back().role == ChatRole::User && chat_.back().streaming) {
+    chat_.back().text = text;
+  } else {
+    ChatLine line;
+    line.role = ChatRole::User;
+    line.text = text;
+    line.streaming = true;
+    chat_.push_back(std::move(line));
+  }
+  if (chat_scroll_ < 0) chat_scroll_ = -1;
+}
+
+void App::chat_note_assistant_live(const std::string& text, bool final) {
+  if (!conversation_ui()) return;
+  if (!chat_.empty() && chat_.back().role == ChatRole::Assistant && chat_.back().streaming) {
+    chat_.back().text = text;
+    if (final) chat_.back().streaming = false;
+  } else if (!text.empty()) {
+    ChatLine line;
+    line.role = ChatRole::Assistant;
+    line.text = text;
+    line.streaming = !final;
+    chat_.push_back(std::move(line));
+  } else if (final && !chat_.empty() && chat_.back().role == ChatRole::Assistant) {
+    chat_.back().streaming = false;
+  }
+  chat_scroll_ = -1;
+}
+
+void App::chat_add_tools(const std::vector<std::string>& names) {
+  if (!conversation_ui() || names.empty()) return;
+  if (!chat_.empty() && chat_.back().role == ChatRole::User) chat_.back().streaming = false;
+  if (chat_.empty() || chat_.back().role != ChatRole::Tools) {
+    ChatLine line;
+    line.role = ChatRole::Tools;
+    chat_.push_back(std::move(line));
+  }
+  for (const std::string& name : names) {
+    const int8_t kind = work_kind_for(name);
+    chat_.back().tools.push_back(static_cast<uint8_t>(kind ? kind : 0));
+  }
+  chat_scroll_ = -1;
+}
+
+namespace {
+std::string b64_decode(std::string_view in) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  std::string out;
+  int buf = 0, bits = 0;
+  for (char c : in) {
+    if (c == '=') break;
+    const int v = val(c);
+    if (v < 0) continue;
+    buf = (buf << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<char>((buf >> bits) & 0xFF));
+    }
+  }
+  return out;
+}
+
+int hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+}  // namespace
+
+void App::h_chat_begin(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  chat_clear();
+  chat_assembling_ = true;
+  last_turn_rx_ = now();
+  if (session_pending_) {
+    session_pending_ = false;
+    if (!(mode_ == Mode::Listening || rec_on_)) set_hint_flash(tr(i18n::Msg::CopotsSwitched));
+    request_sessions();
+  }
+  (void)m;
+}
+
+void App::h_chat_msg(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  const std::string id = m["id"].as_string();
+  const std::string role = m["role"].as_string();
+  const std::string chunk = m["text"].as_string();
+  ChatLine* line = chat_line_by_id(id);
+  if (!line) {
+    ChatLine fresh;
+    fresh.id = id;
+    fresh.role = role == "user" ? ChatRole::User : ChatRole::Assistant;
+    chat_.push_back(std::move(fresh));
+    line = &chat_.back();
+  }
+  if (line->text.size() < 16384) {
+    const size_t room = 16384 - line->text.size();
+    line->text.append(chunk.substr(0, room));
+  }
+  line->streaming = false;
+  chat_scroll_ = -1;
+  last_turn_rx_ = now();
+}
+
+void App::h_chat_tools(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  std::vector<std::string> names;
+  const json::Value& tools = m["tools"];
+  for (size_t i = 0; i < tools.size() && i < 16; ++i) names.push_back(tools[i].as_string());
+  chat_add_tools(names);
+  last_turn_rx_ = now();
+}
+
+void App::h_chat_rich(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  const std::string id = m["msg"].as_string();
+  const std::string kind = m["kind"].as_string();
+  ChatLine* line = chat_line_by_id(id);
+  if (!line) {
+    if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) line = &chat_.back();
+    else {
+      ChatLine fresh;
+      fresh.id = id;
+      fresh.role = ChatRole::Assistant;
+      chat_.push_back(std::move(fresh));
+      line = &chat_.back();
+    }
+  }
+  rich::Block b;
+  if (kind == "chart") {
+    b.kind = rich::Block::Kind::Chart;
+    b.chart_line = m["chart"].as_string() == "line";
+    b.title = m["title"].as_string();
+    b.unit = m["unit"].as_string();
+    const json::Value& labels = m["labels"];
+    for (size_t i = 0; i < labels.size() && i < 64; ++i) b.labels.push_back(labels[i].as_string());
+    const json::Value& values = m["values"];
+    for (size_t i = 0; i < values.size() && i < 64; ++i) b.values.push_back(static_cast<float>(values[i].as_int(0)));
+    if (!b.values.empty()) line->rich.push_back(std::move(b));
+  } else if (kind == "table") {
+    b.kind = rich::Block::Kind::Table;
+    const json::Value& head = m["head"];
+    for (size_t i = 0; i < head.size() && i < 6; ++i) b.head.push_back(head[i].as_string());
+    const json::Value& rows = m["rows"];
+    for (size_t r = 0; r < rows.size() && r < 50; ++r) {
+      std::vector<std::string> cells;
+      const json::Value& row = rows[r];
+      for (size_t c = 0; c < row.size() && c < 6; ++c) cells.push_back(row[c].as_string());
+      b.rows.push_back(std::move(cells));
+    }
+    if (!b.head.empty() || !b.rows.empty()) line->rich.push_back(std::move(b));
+  }
+  chat_scroll_ = -1;
+  last_turn_rx_ = now();
+}
+
+void App::h_chat_image(const json::Value& m) {
+  if (!profile_.copots) return;
+  wake_display();
+  const std::string msg = m["msg"].as_string();
+  const int seq = static_cast<int>(m["seq"].as_int(0));
+  ChatImageRx* rx = nullptr;
+  for (auto& it : chat_images_rx_)
+    if (it.msg == msg && it.seq == seq) rx = &it;
+  if (!rx && m["w"].as_int(0) > 0) {
+    ChatImageRx fresh;
+    fresh.msg = msg;
+    fresh.seq = seq;
+    fresh.w = static_cast<int>(m["w"].as_int(0));
+    fresh.h = static_cast<int>(m["h"].as_int(0));
+    fresh.bytes = static_cast<int>(m["bytes"].as_int(0));
+    fresh.started = now();
+    const std::string pal = m["palette"].as_string();
+    for (size_t i = 0; i + 3 < pal.size() && fresh.palette.size() < 16; i += 4) {
+      const int lo = hex_nibble(pal[i]) << 4 | hex_nibble(pal[i + 1]);
+      const int hi = hex_nibble(pal[i + 2]) << 4 | hex_nibble(pal[i + 3]);
+      if (lo < 0 || hi < 0) break;
+      fresh.palette.push_back(static_cast<uint16_t>(lo | (hi << 8)));
+    }
+    chat_images_rx_.push_back(std::move(fresh));
+    rx = &chat_images_rx_.back();
+  }
+  if (!rx) return;
+  if (m["data"].is_string()) {
+    const std::string part = b64_decode(m["data"].as_string());
+    if (rx->b64.size() + part.size() <= 24576) rx->b64 += part;
+  }
+  if (m["end"].as_bool() && rx->w > 0 && rx->h > 0 && rx->w * rx->h <= 40000 && !rx->palette.empty()) {
+    const std::string raw = b64_decode(rx->b64);
+    std::vector<uint16_t> pixels(static_cast<size_t>(rx->w) * static_cast<size_t>(rx->h), 0);
+    size_t out = 0, i = 0;
+    while (i + 2 < raw.size() && out < pixels.size()) {
+      const size_t count = static_cast<uint8_t>(raw[i]) | (static_cast<size_t>(static_cast<uint8_t>(raw[i + 1])) << 8);
+      const uint8_t v = static_cast<uint8_t>(raw[i + 2]);
+      i += 3;
+      const uint16_t colour = rx->palette[v < rx->palette.size() ? v : 0];
+      for (size_t k = 0; k < count && out < pixels.size(); ++k) pixels[out++] = colour;
+    }
+    if (out > 0) {
+      chat_image_bufs_.push_back(std::move(pixels));
+      const std::vector<uint16_t>& buf = chat_image_bufs_.back();
+      ChatLine* line = chat_line_by_id(msg);
+      if (!line) {
+        if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) line = &chat_.back();
+        else {
+          ChatLine fresh;
+          fresh.id = msg;
+          fresh.role = ChatRole::Assistant;
+          chat_.push_back(std::move(fresh));
+          line = &chat_.back();
+        }
+      }
+      rich::Block b;
+      b.kind = rich::Block::Kind::Image;
+      b.image_w = rx->w;
+      b.image_h = rx->h;
+      b.pixels = buf.data();
+      b.alt = m["alt"].as_string();
+      line->rich.push_back(std::move(b));
+      chat_scroll_ = -1;
+    }
+    chat_images_rx_.erase(chat_images_rx_.begin() + (rx - chat_images_rx_.data()));
+  }
+  last_turn_rx_ = now();
+}
+
+void App::h_chat_end(const json::Value&) {
+  if (!profile_.copots) return;
+  chat_assembling_ = false;
+  chat_images_rx_.clear();
+  chat_scroll_ = -1;
+  last_turn_rx_ = now();
 }
 
 bool App::session_is_active(const std::string& token) const {
@@ -1559,6 +1871,11 @@ void App::h_tool(const json::Value& m) {
   work_until_ = now() + 20000;
   if (mode_ == Mode::Idle) mode_ = Mode::Thinking;  // a tool implies a turn
   if (mode_ == Mode::Thinking) mode_since_ = now();
+  if (!turn_timer_on_) {
+    turn_timer_on_ = true;
+    turn_timer_start_ = now();
+  }
+  chat_add_tools({name});
   last_turn_rx_ = now();
 }
 
@@ -1573,6 +1890,10 @@ void App::h_filler(const json::Value& m) {
     work_until_ = now() + 20000;
   }
   if (mode_ == Mode::Idle) mode_ = Mode::Thinking;
+  if (!turn_timer_on_) {
+    turn_timer_on_ = true;
+    turn_timer_start_ = now();
+  }
   last_turn_rx_ = now();
 }
 
@@ -1590,6 +1911,13 @@ void App::h_notify(const json::Value& m) {
   notify_chat_ = m["chat"].as_string();
   notify_title_ = m["title"].as_string();
   reply_ = m["text"].as_string();
+  if (conversation_ui()) {
+    ChatLine line;
+    line.role = ChatRole::Assistant;
+    line.text = reply_;
+    chat_.push_back(std::move(line));
+    chat_scroll_ = -1;
+  }
   reply_unread_ = true;
   reply_final_ = true;
   scroll_ = 0;  // read from the top
@@ -1647,6 +1975,7 @@ void App::session_select(int row) {
 }
 
 void App::copots_session_new() {
+  handsfree_loop_ = false;
   if (!can_talk()) {
     set_hint_flash(tr(i18n::Msg::NotConnected));
     return;
@@ -1663,6 +1992,7 @@ void App::copots_session_new() {
   notify_shown_ = false;
   // The old chat's last reply stays the old chat's: the new one starts blank,
   // and nothing records and nothing is sent to the agent (dialog-controls.md).
+  if (conversation_ui()) chat_clear();
   reply_.clear();
   user_echo_.clear();
   scroll_ = -1;
@@ -1676,6 +2006,8 @@ void App::h_reply_delta(const json::Value& m) {
   if (recording_unsent()) return;
   turn_takes_screen();
   reply_ = m["text"].as_string();
+  turn_timer_on_ = false;
+  chat_note_assistant_live(reply_, false);
   reply_unread_ = true;
   scroll_ = -1;
   last_turn_rx_ = now();
@@ -1698,6 +2030,8 @@ void App::h_reply(const json::Value& m) {
   if (recording_unsent()) return;
   turn_takes_screen();
   reply_ = text;
+  turn_timer_on_ = false;
+  if (conversation_ui()) chat_note_assistant_live(reply_, true);
   reply_final_ = true;
   reply_unread_ = true;
   scroll_ = 0;  // a finished reply is read from the top
@@ -1735,6 +2069,7 @@ void App::h_audio_start(const json::Value& m) {
   in_rate_ = rate;
   last_turn_rx_ = now();
   status_.clear();  // audible reply: the working-state phrase is over
+  turn_timer_on_ = false;
   turn_takes_screen();
   if (mode_ != Mode::Responding) {
     mode_ = Mode::Responding;
@@ -2057,6 +2392,119 @@ bool App::touch_presses_talk() const {
   return touch_talk_ || settings_open() || prompt_showing() || (alarm_ && model_.screen == Screen::Alarm);
 }
 
+bool App::touch_tap_modes() const {
+  return profile_.touch_screen && touch_talk_ && talk_mode_ != TalkMode::Hold && !settings_open() &&
+         !prompt_showing() && !choice_showing() && overlay_ == Overlay::None && !camera_open_ && !alarm_ &&
+         !wifi_setup_open() && !phone_pairing_open();
+}
+
+void App::touch_tap_action() {
+  if (!touch_tap_modes()) return;
+  wake_display();
+  if (mode_ == Mode::Listening) {
+    if (talk_mode_ == TalkMode::Tap) {
+      finish_listening();  // second tap: stop and send
+    } else {
+      // HandsFree: a short tap ends the listen AND stops the session's work.
+      cancel_listening("tap stop");
+      send(proto::message("cancel"));
+      handsfree_loop_ = false;
+      turn_done_ = true;
+      set_hint_flash(tr(i18n::Msg::Cancelled));
+      update_model();
+    }
+    return;
+  }
+  if (mode_ == Mode::Thinking) {
+    if (talk_mode_ == TalkMode::HandsFree) {
+      set_hint_flash(tr(i18n::Msg::WaitingForReply));
+      update_model();
+    }
+    return;
+  }
+  if (mode_ == Mode::Responding || speaking()) return;
+  if (!can_talk()) {
+    set_hint_flash(tr(phase_ == Phase::Online ? i18n::Msg::ApprovePairingFirst : i18n::Msg::NotConnected));
+    update_model();
+    return;
+  }
+  if (profile_.copots && session_pending_) {
+    set_hint_flash(tr(i18n::Msg::CopotsNoConfirm));
+    update_model();
+    return;
+  }
+  if (talk_mode_ == TalkMode::HandsFree) {
+    handsfree_loop_ = true;
+    start_listening(true);
+  } else {
+    handsfree_loop_ = false;
+    start_listening(false);
+  }
+  update_model();
+}
+
+void App::touch_long_action() {
+  if (!touch_tap_modes() || talk_mode_ != TalkMode::HandsFree) return;
+  wake_display();
+  if (mode_ == Mode::Thinking || mode_ == Mode::Responding || speaking()) {
+    cancel_turn();
+    handsfree_loop_ = true;
+    start_listening(true);
+    update_model();
+    return;
+  }
+  if (mode_ == Mode::Listening) return;
+  // Idle: a new session with the current agent (no question to it).
+  if (!can_talk()) {
+    set_hint_flash(tr(phase_ == Phase::Online ? i18n::Msg::ApprovePairingFirst : i18n::Msg::NotConnected));
+    update_model();
+    return;
+  }
+  handsfree_loop_ = false;
+  if (profile_.copots) copots_session_new();
+  else start_new_session();
+  update_model();
+}
+
+bool App::chat_history_at(int x, int y) const {
+  (void)x;
+  if (!conversation_ui() || !ui_ || mode_ == Mode::Listening || settings_open() || prompt_showing() ||
+      choice_showing() || overlay_ != Overlay::None || camera_open_ || alarm_)
+    return false;
+  if (model_.screen != Screen::Ready && model_.screen != Screen::Thinking &&
+      model_.screen != Screen::Responding && model_.screen != Screen::Listening)
+    return false;
+  if (y < ui_->chat_view_top() || y >= ui_->chat_view_bottom()) return false;
+  return ui_->chat_max_scroll(model_) > 0;
+}
+
+bool App::chat_drag_start(int y) {
+  if (!ui_ || !conversation_ui()) return false;
+  const int maxs = ui_->chat_max_scroll(model_);
+  if (maxs <= 0) return false;
+  chat_drag_y0_ = y;
+  chat_drag_scroll0_ = chat_scroll_ < 0 ? maxs : std::clamp(chat_scroll_, 0, maxs);
+  chat_dragging_ = true;
+  return true;
+}
+
+void App::chat_drag_to(int y) {
+  if (!chat_dragging_ || !ui_) return;
+  const int maxs = ui_->chat_max_scroll(model_);
+  chat_scroll_ = std::clamp(chat_drag_scroll0_ + (chat_drag_y0_ - y), 0, maxs);
+  update_model();
+}
+
+void App::chat_drag_end() {
+  if (!chat_dragging_) return;
+  chat_dragging_ = false;
+  if (ui_) {
+    const int maxs = ui_->chat_max_scroll(model_);
+    if (chat_scroll_ >= maxs - 12) chat_scroll_ = -1;
+  }
+  update_model();
+}
+
 bool App::prompt_armed(uint32_t pressed_at) const {
   // Guards against a press meant for something else landing on a question that just appeared.
   return static_cast<int32_t>(pressed_at - prompt_since_) >= static_cast<int32_t>(kPromptArmMs);
@@ -2370,7 +2818,17 @@ void App::on_button(Button button, bool pressed, bool touch) {
         if (overlay_ == Overlay::Dashboard && dash_cursor_ >= 0) return;  // ...and the dashboard's too
         // Before the connection check: a recording held through a lost connection still ends.
         if (mode_ == Mode::Listening) {
-          if (hands_free_) finish_listening();
+          if (talk_mode_ == TalkMode::Tap) {
+            finish_listening();
+          } else if (talk_mode_ == TalkMode::HandsFree) {
+            cancel_listening("tap stop");
+            send(proto::message("cancel"));
+            handsfree_loop_ = false;
+            set_hint_flash(tr(i18n::Msg::Cancelled));
+            update_model();
+          } else if (hands_free_) {
+            finish_listening();
+          }
           return;
         }
         // A question is answered before the pairing gate: it is a reply to something already on
@@ -2391,12 +2849,12 @@ void App::on_button(Button button, bool pressed, bool touch) {
           set_hint_flash(tr(i18n::Msg::CopotsNoConfirm));
           return;
         }
-        start_listening(talk_mode_ == TalkMode::Tap);
+        start_listening(talk_mode_ == TalkMode::HandsFree);
       } else if (overlay_ == Overlay::Profiles) {
         profile_cursor_select();  // the grid's TALK picks the cursor's profile
       } else if (overlay_ == Overlay::Dashboard && dash_cursor_ >= 0) {
         dash_cursor_apply();  // the dashboard's TALK switches to the cursor's bot
-      } else if (mode_ == Mode::Listening && !hands_free_) {
+      } else if (mode_ == Mode::Listening && !hands_free_ && talk_mode_ != TalkMode::Tap) {
         if (now() - mode_since_ < kMinUtteranceMs) {
           cancel_listening("too short");
           set_hint_flash(profile_.touch_screen && touch_talk_ ? std::string(tr(i18n::Msg::HoldScreenWhileSpeaking))
@@ -2672,10 +3130,12 @@ void App::cancel_listening(std::string_view why) {
   send(c);
   mode_ = Mode::Idle;
   mode_since_ = now();
+  handsfree_loop_ = false;
 }
 
 void App::go_home() {
   wake_display();
+  handsfree_loop_ = false;
   close_camera();
   if (mode_ == Mode::Listening) cancel_listening("cancelled");
   if (rec_on_) cancel_upload("cancelled");  // a finished recording still uploading goes with the turn
@@ -2782,6 +3242,7 @@ void App::discard_recording() {
 }
 
 void App::start_new_session() {
+  handsfree_loop_ = false;
   if (!can_talk()) {
     set_hint_flash(tr(i18n::Msg::NotConnected));
     return;
@@ -3404,6 +3865,7 @@ void App::tick() {
   // it has started, the device waits on (the screen lit) through a long task.
   if (mode_ == Mode::Thinking && elapsed(t, last_turn_rx_) > (turn_started_ ? kTurnTimeoutMs : kThinkingTimeoutMs)) {
     if (rec_on_) cancel_upload("timeout");  // a recording the link never finished taking
+    handsfree_loop_ = false;
     mode_ = Mode::Idle;
     notice_ = tr(i18n::Msg::NoReplyFromHermes);
     notice_until_ = t + 8000;
@@ -3417,6 +3879,12 @@ void App::tick() {
       reply_until_ = t + kReplyLingerMs;
       update_model();
     }
+  }
+  if (handsfree_loop_ && mode_ == Mode::Idle && talk_mode_ == TalkMode::HandsFree && can_talk() &&
+      !settings_open() && !prompt_showing() && !choice_showing() && overlay_ == Overlay::None && !camera_open_ &&
+      !alarm_) {
+    start_listening(true);
+    update_model();
   }
   if (overlay_ != Overlay::None && overlay_until_ && static_cast<int32_t>(t - overlay_until_) >= 0) {
     dismiss_overlay();
@@ -3512,6 +3980,8 @@ void App::update_model() {
   // A recording held through a lost connection keeps its screen over the connecting ones.
   const bool held = recording_held() && (mode_ == Mode::Listening || mode_ == Mode::Thinking);
   if (mode_ != Mode::Responding) reply_shown_ = false;
+  const bool conv = conversation_ui();
+  m.conversation = conv;
   m.title = name_;
   m.lang = lang_;
   m.ambient = ambient_.mode() == copots::AmbientMode::Off ? 0
@@ -3763,7 +4233,7 @@ void App::update_model() {
                                        : tr(Msg::ReleaseToSend, {talk});
     // The connection was lost: recording goes on, and all of it is sent once it is back.
     if (held) m.detail = tr(Msg::OfflineStillRecording);
-    m.hint = tr(Msg::ButtonToDiscard, {cancel});
+    m.hint = talk_mode_ == TalkMode::HandsFree ? tr(Msg::HandsFreeStopHint) : tr(Msg::ButtonToDiscard, {cancel});
     // The part of the recording limit used so far (the edge ring).
     m.progress_permille = static_cast<int16_t>(
         std::min<uint64_t>(1000, static_cast<uint64_t>(now() - mode_since_) * 1000 / kMaxUtteranceMs));
@@ -3898,7 +4368,7 @@ void App::update_model() {
     // Spoken audio can start before the text arrives: let the mascot talk meanwhile.
     m.hero = reply_.empty();
     // Potsy stays on screen while the answer reads on the glass plate below him.
-    if (potsy_ && !interpret_) {
+    if (potsy_ && !interpret_ && !conv) {
       m.hero = true;
       m.glass_text = reply_;
       // The plate under him carries up to six wrapped rows: the room is there, and an answer
@@ -3925,12 +4395,14 @@ void App::update_model() {
     m.headline = tr(Msg::Ready);
     m.body = reply_;
     const bool tap = talk_mode_ == TalkMode::Tap;
-    m.hint = profile_.touch_screen && touch_talk_ ? std::string(tr(tap ? Msg::TapScreenToTalk : Msg::HoldScreenToTalk))
+    const i18n::Msg touch_hint = tap ? Msg::TapScreenToTalk
+                                : talk_mode_ == TalkMode::HandsFree ? Msg::HandsFreeReadyHint : Msg::HoldScreenToTalk;
+    m.hint = profile_.touch_screen && touch_talk_ ? std::string(tr(touch_hint))
                                    : tr(tap ? Msg::TapButtonToTalk : Msg::HoldButtonToTalk, {talk});
     bool showing_reply = !reply_.empty() && static_cast<int32_t>(reply_until_ - now()) > 0;
     m.hero = !showing_reply;
     // Potsy reads the last reply on the glass plate instead of the full-text view.
-    if (potsy_ && showing_reply && !interpret_) {
+    if (potsy_ && showing_reply && !interpret_ && !conv) {
       m.hero = true;
       m.glass_text = reply_;
       m.caption_lines = kGlassLines;
@@ -3983,6 +4455,20 @@ void App::update_model() {
   // The press guard counts from when the choice comes to the front (choice_armed).
   choice_front_ = m.screen == Screen::Choice;
   if (choice_front_ && !choice_was_front) choice_since_ = now();
+  if (conv) {
+    m.chat = chat_;
+    m.chat_scroll = chat_scroll_;
+    if (mode_ == Mode::Thinking) {
+      if (!turn_timer_on_) {
+        turn_timer_on_ = true;
+        turn_timer_start_ = now();
+      }
+    } else {
+      turn_timer_on_ = false;
+    }
+    m.turn_active = mode_ == Mode::Thinking && m.screen == Screen::Thinking;
+    m.turn_started_ms = turn_timer_start_;
+  }
   if (!display_sleeping_) render(m);
 }
 

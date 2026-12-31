@@ -54,7 +54,7 @@ class TouchGestures {
   void tick(uint32_t now_ms);
 
  private:
-  enum class State : uint8_t { Idle, Pending, Settings, Picker, PickerDrag, Side, List, ListDrag, Camera, Choice, ChoiceDrag, ChoiceScroll, Talk, Swipe, Ignored };
+  enum class State : uint8_t { Idle, Pending, Settings, Picker, PickerDrag, Side, List, ListDrag, Camera, Choice, ChoiceDrag, ChoiceScroll, HistoryScroll, Talk, Swipe, Ignored };
   void press(Button b);
   void release(Button b);
 
@@ -65,6 +65,7 @@ class TouchGestures {
   bool on_name_ = false;     // a Pending touch that started on the profile name
   bool from_clock_ = false;  // the touch began on the clock face, which the touch-down ended
   bool in_picker_ = false;   // a Side touch began on the profile grid (turns its page) rather than Ready
+  bool in_history_ = false;  // a Pending touch began on the chat transcript (vertical drag scrolls it)
   int dx_ = 0, dy_ = 0;      // a Side touch's travel so far
   uint32_t t0_ = 0;
 };

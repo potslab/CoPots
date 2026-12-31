@@ -159,7 +159,9 @@ void App::settings_input(Button button, bool pressed) {
       potsy_glue::select_mini(!potsy_glue::mini_on_clock());
       break;
     case Menu::TalkMode:
-      if (hal_.mic) console(talk_mode_ == TalkMode::Hold ? "set talk_mode tap" : "set talk_mode hold");
+      if (hal_.mic)
+        console(talk_mode_ == TalkMode::Hold ? "set talk_mode tap"
+                : talk_mode_ == TalkMode::Tap ? "set talk_mode handsfree" : "set talk_mode hold");
       break;
     case Menu::TouchTalk:
       console(touch_talk_ ? "set touch_talk off" : "set touch_talk on");
@@ -373,7 +375,8 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
       break;
     case Menu::TalkMode:
       row.icon = Icon::Talk;
-      row.value = hal_.mic ? tr(talk_mode_ == TalkMode::Hold ? i18n::Msg::TalkHold : i18n::Msg::TalkTap) : "";
+      row.value = hal_.mic ? tr(talk_mode_ == TalkMode::Hold ? i18n::Msg::TalkHold
+                               : talk_mode_ == TalkMode::Tap ? i18n::Msg::TalkTap : i18n::Msg::TalkHandsFree) : "";
       break;
     case Menu::Outfit: row.icon = Icon::Person; break;
     case Menu::Background: row.icon = Icon::Screen; break;
@@ -546,7 +549,9 @@ void App::settings_item(Menu item, UiModel& m) const {
       break;
     case Menu::TalkMode:
       m.detail = tr(Msg::TalkMode);
-      m.body = tr(!hal_.mic ? Msg::NoMicDriver : talk_mode_ == TalkMode::Hold ? Msg::TalkModeHold : Msg::TalkModeTap);
+      m.body = tr(!hal_.mic ? Msg::NoMicDriver
+                  : talk_mode_ == TalkMode::Hold ? Msg::TalkModeHold
+                  : talk_mode_ == TalkMode::Tap ? Msg::TalkModeTap : Msg::TalkModeHandsFree);
       break;
     case Menu::TouchTalk:
       m.detail = tr(Msg::TouchTalk);

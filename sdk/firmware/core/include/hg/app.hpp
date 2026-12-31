@@ -32,8 +32,9 @@ enum class Button : uint8_t { Talk, Cancel, Up, Down };
 
 // How the talk button behaves.
 enum class TalkMode : uint8_t {
-  Hold,  // push-to-talk: speak while held
-  Tap,   // tap to start, tap again (or pause) to send
+  Hold,      // push-to-talk: speak while held
+  Tap,       // tap to start, tap again to send
+  HandsFree, // tap to start; pauses end the utterance and replies re-open the mic
 };
 
 // Static facts the port knows about the board and build.
@@ -294,6 +295,16 @@ class App {
   // answers or dismisses, and nothing there opens the microphone.
   bool touch_talk() const { return touch_talk_; }
   bool touch_presses_talk() const;
+  // Tap/HandsFree touch modes (CoPots conversation): a short tap and a long tap
+  // are delivered by name instead of pressing the hold-to-talk button.
+  bool touch_tap_modes() const;
+  void touch_tap_action();
+  void touch_long_action();
+  // Dragging the chat transcript up/down in the conversation screen.
+  bool chat_history_at(int x, int y) const;
+  bool chat_drag_start(int y);
+  void chat_drag_to(int y);
+  void chat_drag_end();
   std::string agent_profile_name() const;
   // Returns true when this input only wakes a sleeping display.
   bool wake_display();
@@ -422,6 +433,23 @@ class App {
   // the list of the phone's recent chats and its history reply.
   void h_sessions(const json::Value& m);
   void h_history(const json::Value& m);
+  // Rich chat transcript v2 (docs/copots/rich-chat.md): chat.begin/msg/tools/
+  // rich/image/end and the caps query. Legacy history/tool/reply frames still feed
+  // the same transcript on touch boards.
+  void h_caps(const json::Value& m);
+  void h_chat_begin(const json::Value& m);
+  void h_chat_msg(const json::Value& m);
+  void h_chat_tools(const json::Value& m);
+  void h_chat_rich(const json::Value& m);
+  void h_chat_image(const json::Value& m);
+  void h_chat_end(const json::Value& m);
+  void send_caps();
+  void chat_clear();
+  void chat_note_user_live(const std::string& text);
+  void chat_note_assistant_live(const std::string& text, bool final);
+  void chat_add_tools(const std::vector<std::string>& names);
+  ChatLine* chat_line_by_id(const std::string& id);
+  bool conversation_ui() const { return profile_.copots && profile_.touch_screen; }
   // What the agent is doing right now, for the character's work pool: the tool
   // it is running ({"type":"tool","name":"web_search"}), or a status/filler
   // line naming it. Both map to one of the Potsy work kinds below; the pool
@@ -886,6 +914,9 @@ class App {
   Mode mode_ = Mode::Idle;
   uint32_t mode_since_ = 0;
   bool hands_free_ = false;
+  bool handsfree_loop_ = false;  // HandsFree: keep re-opening the mic after each reply
+  int chat_drag_y0_ = 0, chat_drag_scroll0_ = 0;
+  bool chat_dragging_ = false;
   uint8_t mic_stream_ = 0;
   uint32_t mic_unsent_ = 0;  // frames of this recording the transport refused (or, buffered, that didn't fit)
   // This recording goes through rec_. rec_live_: the current connection carries its upload
@@ -996,6 +1027,26 @@ class App {
   // him miming a search forever.
   int8_t work_kind_ = 0;
   uint32_t work_until_ = 0;
+  // CoPots touch conversation transcript (docs/copots/ui-chat.md). Cleared when a
+  // history snapshot begins or a new session is asked for; live stt/reply/tool
+  // frames append to it as well. The phone is the source of truth.
+  std::vector<ChatLine> chat_;
+  int chat_scroll_ = -1;            // -1 pinned to the newest line
+  bool chat_assembling_ = false;    // inside chat.begin..chat.end
+  uint32_t turn_timer_start_ = 0;   // when the request entered Thinking
+  bool turn_timer_on_ = false;
+  // Image transfers (pal4-RLE) addressed by msg id + seq; decoded buffers stay
+  // alive in chat_images_ for as long as the transcript refers to them.
+  struct ChatImageRx {
+    std::string msg;
+    int seq = 0;
+    int w = 0, h = 0, bytes = 0;
+    std::vector<uint16_t> palette;
+    std::string b64;
+    uint32_t started = 0;
+  };
+  std::vector<ChatImageRx> chat_images_rx_;
+  std::vector<std::vector<uint16_t>> chat_image_bufs_;
   // The dashboard rows as drawn: what the host sent, plus a row for every offered bot that has
   // none — so the buttons can always reach every bot, even a host that tags no rows (an older
   // plugin). `dash_cursor_` indexes THIS list.

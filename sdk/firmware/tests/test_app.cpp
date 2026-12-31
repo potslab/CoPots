@@ -694,7 +694,7 @@ TEST("app: tap mode hears speech at the board's microphone level") {
   // A quiet microphone (the AMOLED-2.06's codec) gives speech around 300 RMS: under the default
   // floor that is no speech at all, so the board sets a lower one.
   auto talk_quietly = [](Rig& r) {
-    r.fake.kv["talk_mode"] = "tap";
+    r.fake.kv["talk_mode"] = "handsfree";
     r.bring_online(true);
     r.app.on_button(hg::Button::Talk, true);
     r.app.on_button(hg::Button::Talk, false);
@@ -8479,6 +8479,8 @@ TEST("settings list: a tap selects a row and changes it; toggles flip on the fir
   CHECK(!r.fake.mic_on);  // a tap in the list never talks
   CHECK(r.fake.last("audio.start") == nullptr);
   tap_at(r, touch, tx, ty);
+  CHECK_EQ(r.fake.kv["talk_mode"], std::string("handsfree"));
+  tap_at(r, touch, tx, ty);
   CHECK_EQ(r.fake.kv["talk_mode"], std::string("hold"));
 
   // A toggle further down: buttons bring it into view, then a tap on it flips it.
@@ -11196,3 +11198,90 @@ TEST("mascot: the panel's room picks the size it draws") {
   }
 }
 
+TEST("copots touch handsfree: tap talks, tap while thinking waits, long tap cancels and listens, long tap idle starts new chat") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.fake.kv["talk_mode"] = "handsfree";
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  hg::TouchGestures touch(r.app);
+  // Tap starts listening; a pause ends the utterance by itself (VAD) and sends it.
+  tap_at(r, touch, 120, 200);
+  r.advance(50);
+  CHECK(r.fake.mic_on);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  std::vector<int16_t> speech(1600), silence(1600, 20);
+  for (size_t i = 0; i < speech.size(); ++i) speech[i] = (i / 8) % 2 ? 2000 : -2000;
+  for (int i = 0; i < 12; ++i) { r.app.on_mic_samples(speech.data(), speech.size()); r.advance(100); }
+  for (int i = 0; i < 80 && r.fake.mic_on; ++i) { r.app.on_mic_samples(silence.data(), silence.size()); r.advance(100); }
+  CHECK_EQ(count_type(r, "audio.end"), size_t(1));
+  CHECK(r.app.screen() == hg::Screen::Thinking);
+  // Tap while thinking only says we're waiting.
+  tap_at(r, touch, 120, 200);
+  r.advance(30);
+  CHECK(r.app.screen() == hg::Screen::Thinking);
+  CHECK_EQ(r.app.model().hint, std::string("Waiting for reply"));
+  // Long tap while thinking: cancel the request and listen again.
+  const size_t starts2 = count_type(r, "audio.start");
+  r.app.wake_display();
+  touch.update(true, 120, 200, r.fake.clock);
+  for (int i = 0; i < 7; ++i) { r.advance(100); touch.tick(r.fake.clock); }
+  touch.update(false, 0, 0, r.fake.clock);
+  r.advance(30);
+  CHECK_EQ(count_type(r, "audio.start"), starts2 + 1);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  // Short tap while listening stops and cancels the session work.
+  tap_at(r, touch, 120, 200);
+  r.advance(30);
+  CHECK(!r.fake.mic_on);
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  CHECK(r.fake.last("cancel") != nullptr);
+  // Long tap in idle starts a new chat with the current agent.
+  const size_t snews = count_type(r, "session_new");
+  r.app.wake_display();
+  touch.update(true, 120, 200, r.fake.clock);
+  for (int i = 0; i < 7; ++i) { r.advance(100); touch.tick(r.fake.clock); }
+  touch.update(false, 0, 0, r.fake.clock);
+  r.advance(30);
+  CHECK_EQ(count_type(r, "session_new"), snews + 1);
+}
+
+TEST("copots touch tap: recording waits for the second tap and sends only then") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.fake.kv["talk_mode"] = "tap";
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  hg::TouchGestures touch(r.app);
+  tap_at(r, touch, 120, 200);
+  r.advance(50);
+  CHECK(r.fake.mic_on);
+  std::vector<int16_t> speech(1600);
+  for (size_t i = 0; i < speech.size(); ++i) speech[i] = (i / 8) % 2 ? 2000 : -2000;
+  for (int i = 0; i < 20; ++i) {
+    r.app.on_mic_samples(speech.data(), speech.size());
+    r.advance(100);
+  }
+  // Long silence does not finish a Tap recording on its own.
+  std::vector<int16_t> silence(1600, 0);
+  for (int i = 0; i < 60; ++i) {
+    r.app.on_mic_samples(silence.data(), silence.size());
+    r.advance(100);
+  }
+  CHECK(r.fake.mic_on);
+  CHECK_EQ(count_type(r, "audio.end"), 0);
+  tap_at(r, touch, 120, 200);
+  r.advance(50);
+  CHECK(!r.fake.mic_on);
+  CHECK_EQ(count_type(r, "audio.end"), 1);
+}

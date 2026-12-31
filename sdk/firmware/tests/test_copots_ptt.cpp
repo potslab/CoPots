@@ -160,16 +160,17 @@ struct Rig {
   std::vector<std::string> app_text;
   size_t app_audio_frames = 0;
 
-  static hg::DeviceProfile profile(bool copots_mode = false) {
+  static hg::DeviceProfile profile(bool copots_mode = false, bool touch = false) {
     hg::DeviceProfile p;
     p.board = "copots-test";
     p.firmware = "1.2.3";
     p.default_server_url = "ble://phone";  // never dialed: the bridge ignores connect()
     p.copots = copots_mode;
+    p.touch_screen = touch;
     return p;
   }
 
-  explicit Rig(bool network = true, bool copots_mode = false) {
+  explicit Rig(bool network = true, bool copots_mode = false, bool touch = false) {
     hal.kv["language"] = "en";  // the tests read the wire, not the (Russian) screen text
     h.system = &hal;
     h.transport = &bridge;  // the App talks through the bridge
@@ -188,7 +189,7 @@ struct Rig {
       app->on_transport_binary(d, n);
     };
     bridge.on_closed = [this](std::string_view r) { app->on_transport_closed(r); };
-    auto p = profile(copots_mode);
+    auto p = profile(copots_mode, touch);
     if (!network) {
       p.default_server_url.clear();
       p.ble_only = true;
@@ -200,11 +201,19 @@ struct Rig {
   }
 
   // What the bridge put on the air as TEXT, in order, payload-level (the way
-  // the phone's onTextUp would see it).
-  std::vector<std::string> texts() const {
+  // the phone's onTextUp would see it). The capability advertisement is a
+  // frame of its own (chat_v2), not a command: texts() hides it from the
+  // command accounting, texts_all() keeps everything.
+  std::vector<std::string> texts_all() const {
     std::vector<std::string> out;
     for (const MockLink::Write& w : link.writes)
       if (std::strcmp(w.what, "TEXT") == 0) out.emplace_back(w.bytes.begin(), w.bytes.end());
+    return out;
+  }
+  std::vector<std::string> texts() const {
+    std::vector<std::string> out;
+    for (std::string& s : texts_all())
+      if (s.find("\"type\":\"caps\"") == std::string::npos) out.push_back(std::move(s));
     return out;
   }
 
@@ -1575,3 +1584,91 @@ TEST("copots: a history reply after the list was closed still confirms the pick"
 }
 
 }  // namespace
+
+TEST("copots touch: caps advertises chat_v2") {
+  Rig r(false, true, true);
+  r.secure();
+  r.link_up();
+  bool caps = false;
+  for (const std::string& s : r.texts_all())
+    if (s.find(R"("type":"caps")") != std::string::npos && s.find(R"("chat_v2":1)") != std::string::npos) caps = true;
+  CHECK(caps);
+  const size_t before = r.texts_all().size();
+  r.app->on_transport_text(R"({"type":"caps"})");
+  CHECK_EQ(r.texts_all().size(), before + 1);
+}
+
+TEST("copots touch: chat_v2 snapshot builds bubbles, tools, table and chart") {
+  Rig r(false, true, true);
+  r.secure();
+  r.link_up();
+  auto feed = [&](const char* s) { r.app->on_transport_text(s); };
+  feed(R"({"type":"chat.begin","v":2})");
+  feed(R"({"type":"chat.msg","id":"m1","role":"user","text":"Hi "})");
+  feed(R"({"type":"chat.msg","id":"m1","role":"user","text":"there"})");
+  feed(R"({"type":"chat.tools","tools":["web_search","get_local_time"]})");
+  feed(R"({"type":"chat.msg","id":"m2","role":"assistant","text":"# Table\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"})");
+  feed(R"({"type":"chat.rich","msg":"m2","kind":"chart","chart":"bar","title":"V","labels":["a","b"],"values":[1,2]})");
+  feed(R"({"type":"chat.end","v":2,"complete":true})");
+  r.advance(50);
+  const hg::UiModel& m = r.app->model();
+  CHECK(m.conversation);
+  CHECK(m.screen == hg::Screen::Ready);
+  CHECK_EQ(m.chat.size(), size_t(3));
+  if (m.chat.size() == 3) {
+    CHECK(m.chat[0].role == hg::ChatRole::User);
+    CHECK_EQ(m.chat[0].text, std::string("Hi there"));
+    CHECK(m.chat[1].role == hg::ChatRole::Tools);
+    CHECK_EQ(m.chat[1].tools.size(), size_t(2));
+    CHECK_EQ(m.chat[1].tools[0], uint8_t(2));
+    CHECK(m.chat[2].role == hg::ChatRole::Assistant);
+    CHECK_EQ(m.chat[2].rich.size(), size_t(1));
+    CHECK(m.chat[2].rich[0].kind == hg::rich::Block::Kind::Chart);
+  }
+}
+
+TEST("copots touch: legacy history fills the transcript instead of a card") {
+  Rig r(false, true, true);
+  r.secure();
+  r.link_up();
+  r.app->on_transport_text(
+      R"({"type":"history","items":[{"r":0,"t":"hello"},{"r":1,"t":"**hi** there"}]})");
+  r.advance(50);
+  const hg::UiModel& m = r.app->model();
+  CHECK(m.screen == hg::Screen::Ready);
+  CHECK_EQ(m.chat.size(), size_t(2));
+  if (m.chat.size() == 2) {
+    CHECK(m.chat[0].role == hg::ChatRole::User);
+    CHECK_EQ(m.chat[0].text, std::string("hello"));
+    CHECK(m.chat[1].role == hg::ChatRole::Assistant);
+  }
+}
+
+TEST("copots touch: live stt, tools, reply and timer feed the transcript") {
+  Rig r(false, true, true);
+  r.secure();
+  r.link_up();
+  auto feed = [&](const char* s) { r.app->on_transport_text(s); };
+  feed(R"({"type":"transcript","text":"hello"})");
+  feed(R"({"type":"turn.start","turn":"t1"})");
+  feed(R"({"type":"tool","name":"web_search"})");
+  r.advance(50);
+  const hg::UiModel& m = r.app->model();
+  CHECK_EQ(m.chat.size(), size_t(2));
+  if (m.chat.size() == 2) {
+    CHECK(m.chat[0].role == hg::ChatRole::User);
+    CHECK_EQ(m.chat[0].text, std::string("hello"));
+    CHECK(m.chat[1].role == hg::ChatRole::Tools);
+  }
+  CHECK(m.turn_active);
+  feed(R"({"type":"reply.delta","text":"Working"})");
+  feed(R"({"type":"reply","text":"Working **now**"})");
+  r.advance(50);
+  const hg::UiModel& m2 = r.app->model();
+  CHECK(!m2.turn_active);
+  CHECK_EQ(m2.chat.size(), size_t(3));
+  if (m2.chat.size() == 3) {
+    CHECK(m2.chat[2].role == hg::ChatRole::Assistant);
+    CHECK_EQ(m2.chat[2].text, std::string("Working **now**"));
+  }
+}

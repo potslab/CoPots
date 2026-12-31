@@ -109,6 +109,7 @@ struct ChatLine {
   std::vector<uint8_t> tools;          // Tools: icon kinds
   std::vector<rich::Block> rich;       // optional structured blocks (after `text`)
   bool streaming = false;              // Assistant bubble still growing
+  std::string id;                      // protocol message id (chat.msg / chat.rich)
 };
 
 struct UiModel {

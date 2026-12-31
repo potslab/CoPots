@@ -8,6 +8,8 @@ namespace {
 // Past this, a lift that is still Pending ends a hold rather than a tap. Generous next to
 // hold_ms, so a slow tap on the name still opens the grid when touch_talk is off.
 constexpr uint32_t kTapMaxMs = 400;
+// A finger held this long in Tap/HandsFree is a long tap (new chat / stop & listen).
+constexpr uint32_t kLongTapMs = 550;
 }  // namespace
 
 void TouchGestures::press(Button b) { app_.on_button(b, true, true); }
@@ -18,10 +20,16 @@ void TouchGestures::tick(uint32_t now_ms) {
     state_ = State::Ignored;
     app_.open_settings();
   }
+  if (state_ == State::Pending && static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kLongTapMs) &&
+      app_.touch_tap_modes()) {
+    state_ = State::Ignored;
+    app_.touch_long_action();
+    return;
+  }
   // With touch_talk off a still finger stays Pending where TALK would record: its lift is a tap
   // that does nothing there, and it can still become a swipe down.
   if (state_ == State::Pending && static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(cfg_.hold_ms) &&
-      app_.touch_presses_talk()) {
+      !app_.touch_tap_modes() && app_.touch_presses_talk()) {
     state_ = State::Talk;
     press(Button::Talk);
   }
@@ -32,6 +40,11 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
     switch (state_) {
       case State::Pending:  // a quick tap
         if (from_clock_) break;  // Ready came back at touch-down; a tap does nothing else
+        if (app_.touch_tap_modes()) {
+          if (static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kLongTapMs)) app_.touch_long_action();
+          else app_.touch_tap_action();
+          break;
+        }
         // A long press that didn't become TALK (touch_talk off) isn't a tap: it opens nothing on lift.
         if (!app_.touch_presses_talk() && static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kTapMaxMs)) break;
         if (app_.show_reply_text()) break;  // the caption under the talking face gives way to the text
@@ -46,6 +59,7 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       case State::Picker: app_.profile_tap(x0_, y0_); break;
       case State::List: app_.settings_tap(x0_, y0_); break;
       case State::ListDrag: app_.settings_lift(); break;
+      case State::HistoryScroll: app_.chat_drag_end(); break;
       case State::Camera: app_.camera_tap(); break;
       case State::Choice:  // a tap picks; a finger that rested on the glass picks nothing
         if (static_cast<int32_t>(now_ms - t0_) < static_cast<int32_t>(kTapMaxMs)) app_.choice_tap(x0_, y0_, now_ms - t0_);
@@ -83,6 +97,7 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
               : State::Pending;
     if (state_ == State::List) app_.settings_press(x, y);
     on_name_ = !from_clock_ && state_ == State::Pending && app_.profile_name_hit(x, y);
+    in_history_ = !from_clock_ && state_ == State::Pending && app_.chat_history_at(x, y);
     x0_ = x;
     y0_ = y;
     t0_ = now_ms;
@@ -163,6 +178,11 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       }
       break;
     case State::Pending:
+      if (in_history_ && std::abs(dy) > cfg_.slop_px && std::abs(dy) > std::abs(dx) && app_.chat_drag_start(y0_)) {
+        state_ = State::HistoryScroll;
+        app_.chat_drag_to(y);
+        break;
+      }
       if (app_.menu_swipe_opens() && -dy >= cfg_.swipe_px && std::abs(dx) < -dy) {
         // CoPots on a touchscreen: a swipe up on the idle screen is the quick UP
         // press of the button boards — the menu (agents + Settings, or Settings
@@ -189,6 +209,7 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
         tick(now_ms);
       }
       break;
+    case State::HistoryScroll: app_.chat_drag_to(y); break;
     case State::Talk:
       if (swiped_down) {
         // Swiping down while holding throws the recording away. A whole CANCEL

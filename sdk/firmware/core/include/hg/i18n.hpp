@@ -41,12 +41,14 @@ namespace hg::i18n {
   X(TalkMode,               "Talk mode") \
   X(NoMicDriver,            "No microphone driver is active.") \
   X(TalkModeHold,           "Hold to record; release to send.") \
-  X(TalkModeTap,            "Tap to record; pause or tap to send.") \
+  X(TalkModeTap,            "Tap to record; tap again to send.") \
+  X(TalkModeHandsFree,      "Tap to talk; pauses send, replies re-open the mic.") \
   X(TouchTalk,              "Touch to talk") \
   X(TouchTalkOn,            "On\nTouch the screen to talk.") \
   X(TouchTalkOff,           "Off\nTalk with {0}; touch only navigates.") \
   X(TalkHold,               "Hold") \
   X(TalkTap,                "Tap") \
+  X(TalkHandsFree,          "HandsFree") \
   X(MicCheck,               "Microphone check") \
   X(MicCheckLive,           "Speak now. Level: {0}%\nLocal only. Nothing is sent.") \
   X(MicCheckIntro,          "Start to check the microphone level. No recording is saved or sent.") \
@@ -261,6 +263,9 @@ namespace hg::i18n {
   X(AskMeAnything,          "Ask me anything") \
   X(UpShowsLastReply,       "UP shows my last reply") \
   X(TapScreenToTalk,        "Tap the screen to talk") \
+  X(HandsFreeReadyHint,     "Tap: talk, hold: new chat") \
+  X(HandsFreeStopHint,      "Tap: stop") \
+  X(WaitingForReply,        "Waiting for reply") \
   X(HoldScreenToTalk,       "Hold the screen to talk") \
   X(TapButtonToTalk,        "tap {0} to talk") \
   X(HoldButtonToTalk,       "hold {0} to talk") \
