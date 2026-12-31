@@ -27,6 +27,7 @@ set(HG_CORE_SOURCES
     src/potsy/rain.cpp
     src/protocol.cpp
     src/qr.cpp
+    src/rich_text.cpp
     src/setup.cpp
     src/tones.cpp
     src/touch.cpp
