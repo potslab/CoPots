@@ -3094,12 +3094,12 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
     b.x = margin;
     b.y = y;
     b.w = maxw;
-    const int meta_h = (line.tokens || line.elapsed_ms) ? Canvas::line_height(meta_s) + 2 * s : 0;
+    const int meta_h = (line.tokens || line.elapsed_ms) ? Canvas::line_height(meta_s) + 4 * s : 0;
     b.text_y = b.y + pad_y;
     b.text_h = doc.height;
-    b.h = doc.height + 2 * pad_y + meta_h;
+    b.h = doc.height + 2 * pad_y;
     out.push_back(std::move(b));
-    y += out.back().h + gap;
+    y += out.back().h + meta_h + gap;
   }
   total_h = out.empty() ? 0 : y - gap;
   return out;
@@ -3183,11 +3183,15 @@ void Ui::draw_chat(Canvas& c, const UiModel& m, int y0, int y1) {
                  kPanel);
       const std::string meta = chat_meta_text(*b.line, m.lang);
       if (!meta.empty()) {
-        const int my = by + pad_y + doc.height + 2 * s;
-        const int mh = Canvas::line_height(meta_s);
+        // A small dark pill attached under the assistant bubble.
+        const int my = by + b.h + 2 * s;
+        const int mh = Canvas::line_height(meta_s) + 2 * s;
         if (my + mh > top && my < bottom) {
           const int mcols = std::max(1, (b.w - 2 * pad_x) / (font::kCellWidth * meta_s));
-          c.text(b.x + pad_x, my, fit(meta, mcols), meta_s, kDim);
+          const std::string shown = fit(meta, mcols);
+          const int mw = std::min(b.w, Canvas::text_width(shown, meta_s) + 2 * pad_x);
+          c.fill_round_rect(b.x, my, mw, mh, 4 * s, rgb565(24, 33, 46));
+          c.text(b.x + pad_x, my + s, shown, meta_s, kDim);
         }
       }
     }
