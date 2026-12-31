@@ -18,6 +18,7 @@
 #include "hg/i18n.hpp"
 #include "hg/mascot.hpp"
 #include "hg/qr.hpp"
+#include "hg/rich_text.hpp"
 
 namespace hg {
 
@@ -95,6 +96,20 @@ struct SettingRow {
 // The letter a profile without a face shows in the grid: the name's first character, in capitals
 // (ASCII and Latin-1), whatever case the name arrives in; "?" for an empty name.
 std::string profile_initial(std::string_view name);
+
+// CoPots conversation transcript (touch boards). A line is one chat bubble, or
+// a row of tool icons for consecutive tool calls (no arguments or results on
+// the glass). `tools` holds work kinds matching App::work_kind_for: 0 generic,
+// 1 think, 2 web, 3 calendar, 4 contacts/mail, 5 docs, 6 media, 7 code, 8 memory.
+enum class ChatRole : uint8_t { User, Assistant, Tools };
+
+struct ChatLine {
+  ChatRole role = ChatRole::Assistant;
+  std::string text;                    // User/Assistant: Markdown or plain text
+  std::vector<uint8_t> tools;          // Tools: icon kinds
+  std::vector<rich::Block> rich;       // optional structured blocks (after `text`)
+  bool streaming = false;              // Assistant bubble still growing
+};
 
 struct UiModel {
   Screen screen = Screen::Boot;
@@ -205,6 +220,14 @@ struct UiModel {
   // app's listening mode; the mascot ignores it.
   bool listening = false;
   uint32_t now_ms = 0;
+  // CoPots touch-screen conversation layout (compact Potsy on top, scrollable
+  // chat bubbles below, tool icon rows, request timer under the battery).
+  // Off by default: every other board keeps the classic hero/caption layout.
+  bool conversation = false;
+  std::vector<ChatLine> chat;          // oldest..newest
+  int chat_scroll = -1;                // pixels from the top; -1 pins to the newest line
+  bool turn_active = false;            // request in progress: show the timer badge
+  uint32_t turn_started_ms = 0;        // now_ms when the request started (for the timer)
 };
 
 struct UiLayout {
@@ -273,6 +296,13 @@ class Ui {
   int body_cols(const UiModel& m) const;
   // Dashboard rows that fit the content band.
   int dash_rows() const;
+  // CoPots conversation: the scrollable transcript's maximum scroll offset in
+  // pixels (0 when the history fits); the visible transcript's top/bottom rows
+  // and the compact hero height for App's touch drag.
+  int chat_max_scroll(const UiModel& m) const;
+  int chat_view_top() const;
+  int chat_view_bottom() const;
+  int chat_compact_hero_h() const;
   // A structured card: whether the model is one, the lines it has (the body's, then its items) and
   // how many fit under its progress bar; the pixels a module of a code gets in the content band
   // (0: the code does not fit), and the largest code version that fits there (0: none).
@@ -402,6 +432,20 @@ class Ui {
   // Area coordinates: where an expression's mark is drawn, beside the head at the thinking dots' anchor.
   Rect mark_rect(const HeroGeom& g, const mascot::Anchors& a) const;
   void draw_mark(Canvas& c, const UiModel& m, const Rect& r);
+  bool conversation_mode(const UiModel& m) const;
+  struct ChatBubble {
+    const ChatLine* line = nullptr;
+    bool user = false;
+    int x = 0, y = 0, w = 0, h = 0;
+    int text_y = 0;
+    int text_h = 0;
+    std::vector<uint8_t> tools;
+  };
+  std::vector<ChatBubble> chat_layout(const UiModel& m, int width, int& total_h) const;
+  void draw_chat(Canvas& c, const UiModel& m, int y0, int y1);
+  void draw_chat_tools(Canvas& c, const ChatBubble& b, int y0, int y1, int s);
+  void draw_tool_icon(Canvas& c, int cx, int cy, uint8_t kind, uint16_t colour, int s);
+  void draw_turn_timer(Canvas& c, const UiModel& m);
   // Round panels: the edge ring (set_ring derives what its pixels need once per frame;
   // paint_ring paints it over rows; update_ring writes and sends only what changed in a
   // rectangle, which comet_box narrows to what a comet's step can change), and the
