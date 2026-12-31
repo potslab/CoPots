@@ -41,6 +41,7 @@ bool App::menu_offered(Menu item) const {
     case Menu::TouchWake: return profile_.touch_screen && profile_.wake_key && hal_.display != nullptr;
     case Menu::DoubleHome: return profile_.talk_key;
     case Menu::WakeTalk: return profile_.talk_key && hal_.mic != nullptr && hal_.display != nullptr;
+    case Menu::WakeWord: return profile_.copots && hal_.mic != nullptr;
     case Menu::Animation: return hal_.display != nullptr;
     case Menu::SdLog: return profile_.sd_log && hal_.display != nullptr;
     case Menu::FaceDownSleep: return can_sleep_face_down();
@@ -83,6 +84,7 @@ void App::stop_hardware_check() {
 }
 
 void App::close_settings() {
+  wake_word_cancel_record();
   stop_hardware_check();
   menu_ = Menu::Closed;
   // The next visit starts at the top.
@@ -106,6 +108,7 @@ void App::settings_input(Button button, bool pressed) {
   }
   if ((button == Button::Cancel && !pressed) ||
       ((button == Button::Up || button == Button::Down) && pressed)) {
+    wake_word_cancel_record();
     stop_hardware_check();
     check_result_.clear();
     power_off_armed_ = false;
@@ -244,6 +247,9 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::WakeTalk:
       console(wake_talk_ ? "set wake_talk off" : "set wake_talk on");
+      break;
+    case Menu::WakeWord:
+      wake_word_start_record();
       break;
     case Menu::Animation:
       console(animation_ ? "set animation off" : "set animation on");
@@ -414,6 +420,13 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
     case Menu::Language: row.icon = Icon::Globe; break;
     case Menu::DoubleHome: row.icon = Icon::Back; row.kind = Kind::Toggle; row.level = double_home_; break;
     case Menu::WakeTalk: row.icon = Icon::Talk; row.kind = Kind::Toggle; row.level = wake_talk_; break;
+    case Menu::WakeWord:
+      row.icon = Icon::Mic;
+      row.kind = Kind::Value;
+      row.value = wake_recording_ ? tr(i18n::Msg::WakeWordValueRecording)
+                 : wake_word_.has_template() ? tr(i18n::Msg::WakeWordValueSet)
+                                             : tr(i18n::Msg::WakeWordValueNone);
+      break;
     case Menu::Animation: row.icon = Icon::Screen; row.kind = Kind::Toggle; row.level = animation_; break;
     case Menu::SdLog: row.icon = Icon::Info; row.kind = Kind::Toggle; row.level = sd_log_; break;
     case Menu::Back: row.icon = Icon::Back; row.kind = Kind::Action; break;
@@ -437,6 +450,7 @@ App::Menu App::settings_item_at(int row) const {
 }
 
 void App::settings_select(Menu item) {
+  wake_word_cancel_record();
   stop_hardware_check();
   check_result_.clear();
   power_off_armed_ = false;
@@ -673,6 +687,15 @@ void App::settings_item(Menu item, UiModel& m) const {
     case Menu::WakeTalk:
       m.detail = tr(Msg::WakeTalk);
       m.body = tr(wake_talk_ ? Msg::WakeTalkOn : Msg::WakeTalkOff, {control(profile_.talk_label)});
+      break;
+    case Menu::WakeWord:
+      m.detail = tr(Msg::WakeWord);
+      if (wake_recording_)
+        m.body = tr(Msg::WakeWordRecording, {std::to_string(wake_word_.record_progress(now()))});
+      else if (wake_word_.has_template())
+        m.body = tr(Msg::WakeWordRecorded, {std::to_string(wake_word_.template_ms())});
+      else
+        m.body = std::string(tr(Msg::WakeWordNone));
       break;
     case Menu::Animation:
       m.detail = tr(Msg::Animation);

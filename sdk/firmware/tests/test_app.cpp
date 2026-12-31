@@ -11313,3 +11313,84 @@ TEST("copots touch chat: dragging the transcript scrolls the history") {
   touch.update(false, 0, 0, r.fake.clock);
   r.advance(16);
 }
+
+TEST("copots touch chat: a final reply and turn.end do not duplicate the answer bubble") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  r.app.on_transport_text(R"({"type":"chat.begin","v":2})");
+  r.app.on_transport_text(R"({"type":"chat.end","v":2,"complete":true})");
+  r.app.on_transport_text(R"({"type":"turn.start","turn":"t1"})");
+  r.app.on_transport_text(R"({"type":"reply.delta","text":"Hello"})");
+  r.app.on_transport_text(R"({"type":"reply","text":"Hello world","tokens":42,"elapsed_ms":1500})");
+  r.app.on_transport_text(R"({"type":"turn.end","turn":"t1","outcome":"ok"})");
+  r.advance(30);
+  int assistants = 0;
+  for (const hg::ChatLine& l : r.app.model().chat) if (l.role == hg::ChatRole::Assistant) ++assistants;
+  CHECK_EQ(assistants, 1);
+  CHECK_EQ(r.app.model().chat.back().text, std::string("Hello world"));
+  CHECK_EQ(r.app.model().chat.back().tokens, uint32_t(42));
+  CHECK(r.app.model().chat.back().elapsed_ms > 0);
+}
+
+TEST("copots touch chat: tapping a tool icon expands its info without starting a dialog") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.fake.kv["talk_mode"] = "tap";
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  r.app.on_transport_text(R"({"type":"chat.begin","v":2})");
+  r.app.on_transport_text(R"({"type":"chat.msg","id":"u1","role":"user","text":"hi"})");
+  r.app.on_transport_text(R"({"type":"chat.tools","tools":["web_search"],"details":["weather Krasnodar"]})");
+  r.app.on_transport_text(R"({"type":"chat.end","v":2,"complete":true})");
+  r.advance(30);
+  CHECK(r.app.model().conversation);
+  CHECK_EQ(r.app.model().chat.size(), size_t(2));
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 36, 150, r.fake.clock);
+  r.advance(20);
+  touch.update(false, 0, 0, r.fake.clock);
+  r.advance(20);
+  CHECK_EQ(r.app.model().chat[1].tool_open.size(), size_t(1));
+  CHECK_EQ(r.app.model().chat[1].tool_open[0], uint8_t(1));
+  CHECK_EQ(count_type(r, "audio.start"), 0);
+}
+
+TEST("copots touch chat: the scrollbar drags the history and does not start talk") {
+  hg::DeviceProfile p = Rig::touch_profile();
+  p.copots = true;
+  p.ble_only = true;
+  Rig r(p);
+  r.fake.kv["talk_mode"] = "tap";
+  r.app.begin();
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"profile":"default","profiles":[]})");
+  r.app.on_transport_text(R"({"type":"chat.begin","v":2})");
+  for (int i = 0; i < 24; ++i) {
+    std::string frame = "{\"type\":\"chat.msg\",\"id\":\"m" + std::to_string(i) +
+                        "\",\"role\":\"assistant\",\"text\":\"line " + std::to_string(i) +
+                        " one\\nline two\\nline three\"}";
+    r.app.on_transport_text(frame);
+  }
+  r.app.on_transport_text(R"({"type":"chat.end","v":2,"complete":true})");
+  r.advance(30);
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 300, 160, r.fake.clock);
+  r.advance(16);
+  touch.update(true, 300, 110, r.fake.clock);
+  r.advance(16);
+  CHECK(r.app.model().chat_scroll >= 0);
+  touch.update(false, 0, 0, r.fake.clock);
+  r.advance(16);
+  CHECK_EQ(count_type(r, "audio.start"), 0);
+}

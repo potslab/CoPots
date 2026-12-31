@@ -338,6 +338,8 @@ void App::begin() {
   }
   device_id_ = proto::device_id_for_key(key_.data(), key_.size());
   load_settings();
+  wake_word_.set_rate(profile_.mic_rate);
+  if (!profile_.copots || !hal_.mic || !wake_word_.load(hal_.storage)) wake_word_.forget();
   agent_profile_ = setting("profile", "default");  // shown until Pots confirms it; not a console setting
 
   if (hal_.speaker) {
@@ -1340,6 +1342,43 @@ void App::h_unpaired(const json::Value& m) {
 // --------------------------------------------------------------------------
 // Conversation
 
+namespace {
+uint32_t num_field(const json::Value& v) {
+  if (!v.is_number()) return 0;
+  const double d = v.as_number();
+  return d > 0 ? static_cast<uint32_t>(d) : 0;
+}
+// Total tokens for a message: total_tokens / tokens / prompt+completion, on the
+// frame itself or in a nested "usage" object. Zero when the app didn't send it.
+uint32_t msg_tokens(const json::Value& m) {
+  for (const json::Value* s : {&m, &m["usage"]}) {
+    uint32_t t = num_field((*s)["total_tokens"]);
+    if (!t) t = num_field((*s)["tokens"]);
+    if (!t) t = num_field((*s)["completion_tokens"]) + num_field((*s)["output_tokens"]) +
+                num_field((*s)["prompt_tokens"]) + num_field((*s)["input_tokens"]);
+    if (t) return t;
+  }
+  return 0;
+}
+uint32_t msg_ms(const json::Value& m) {
+  for (const char* k : {"elapsed_ms", "duration_ms", "reply_ms", "ms", "time_ms"}) {
+    if (const uint32_t v = num_field(m[k])) return v;
+  }
+  return 0;
+}
+std::string tool_detail_from(const json::Value& m) {
+  std::string d = m["detail"].as_string();
+  if (d.empty()) d = m["args"].as_string();
+  if (d.empty()) {
+    const json::Value& a = m["args"];
+    if (!a.is_null()) d = a.dump();
+  }
+  if (d.size() > 200) d = d.substr(0, 197) + "...";
+  return d;
+}
+}  // namespace
+
+
 bool App::can_talk() const { return phase_ == Phase::Online && paired_ && ota_ != Ota::Receiving; }
 
 void App::turn_takes_screen() {
@@ -1358,6 +1397,9 @@ void App::h_turn_start(const json::Value& m) {
   turn_done_ = false;
   turn_started_ = true;
   reply_final_ = false;
+  chat_assistant_live_ = false;  // a new turn gets its own answer bubble
+  chat_turn_running_ = true;
+  chat_turn_start_ = turn_timer_on_ ? turn_timer_start_ : now();
   last_turn_rx_ = now();
   if (!recording_unsent()) {
     // The message an unsolicited notify put on screen is the text this turn is
@@ -1380,8 +1422,16 @@ void App::h_turn_end(const json::Value& m) {
   if (!active_turn_.empty() && !turn.empty() && turn != active_turn_) return;
   turn_done_ = true;
   turn_timer_on_ = false;
-  if (!reply_.empty()) chat_note_assistant_live(reply_, true);
-  else if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) chat_.back().streaming = false;
+  if (!reply_.empty()) {
+    chat_note_assistant_live(reply_, true);
+    if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) chat_finalize_meta(&chat_.back(), &m);
+  } else if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) {
+    chat_.back().streaming = false;
+    chat_finalize_meta(&chat_.back(), &m);
+  }
+  chat_assistant_live_ = false;
+  chat_turn_running_ = false;
+  chat_dirty_ = true;
   last_turn_rx_ = now();
   work_kind_ = 0;  // the request is over: the character goes back to idling
   notify_shown_ = false;  // the turn that followed the message has ended
@@ -1492,9 +1542,15 @@ void App::h_history(const json::Value& m) {
       ChatLine line;
       line.role = it["r"].as_int(1) == 0 ? ChatRole::User : ChatRole::Assistant;
       line.text = t;
-      chat_.push_back(std::move(line));
+      if (line.role == ChatRole::Assistant) {
+        line.tokens = msg_tokens(it);
+        line.elapsed_ms = msg_ms(it);
+      }
+      chat_push(std::move(line));
     }
     chat_scroll_ = -1;
+    chat_dirty_ = true;
+    chat_assistant_live_ = false;
     if (session_pending_) {
       session_pending_ = false;
       if (!answering) set_hint_flash(tr(i18n::Msg::CopotsSwitched));
@@ -1542,6 +1598,28 @@ void App::chat_clear() {
   chat_images_rx_.clear();
   chat_image_bufs_.clear();
   chat_scroll_ = -1;
+  chat_dirty_ = true;
+  chat_assistant_live_ = false;
+  chat_turn_running_ = false;
+}
+
+void App::chat_push(ChatLine line) {
+  chat_.push_back(std::move(line));
+  constexpr size_t kMaxLines = 60;
+  while (chat_.size() > kMaxLines) chat_.erase(chat_.begin());
+}
+
+void App::chat_finalize_meta(ChatLine* line, const json::Value* msg, bool use_elapsed) {
+  if (!line) return;
+  if (msg) {
+    if (const uint32_t t = msg_tokens(*msg)) line->tokens = t;
+    if (const uint32_t ms = msg_ms(*msg)) line->elapsed_ms = ms;
+  }
+  if (use_elapsed && line->elapsed_ms == 0 && chat_turn_running_ && chat_turn_start_ != 0) {
+    const uint32_t t = now();
+    line->elapsed_ms = t >= chat_turn_start_ ? t - chat_turn_start_ : 0;
+  }
+  chat_dirty_ = true;
 }
 
 ChatLine* App::chat_line_by_id(const std::string& id) {
@@ -1560,41 +1638,53 @@ void App::chat_note_user_live(const std::string& text) {
     line.role = ChatRole::User;
     line.text = text;
     line.streaming = true;
-    chat_.push_back(std::move(line));
+    chat_push(std::move(line));
   }
-  if (chat_scroll_ < 0) chat_scroll_ = -1;
+  chat_dirty_ = true;
 }
+
 
 void App::chat_note_assistant_live(const std::string& text, bool final) {
   if (!conversation_ui()) return;
-  if (!chat_.empty() && chat_.back().role == ChatRole::Assistant && chat_.back().streaming) {
-    chat_.back().text = text;
-    if (final) chat_.back().streaming = false;
+  if (!chat_.empty() && chat_.back().role == ChatRole::Assistant && chat_assistant_live_) {
+    if (!text.empty()) chat_.back().text = text;
+    if (final) {
+      chat_.back().streaming = false;
+      chat_finalize_meta(&chat_.back());
+    }
   } else if (!text.empty()) {
     ChatLine line;
     line.role = ChatRole::Assistant;
     line.text = text;
     line.streaming = !final;
-    chat_.push_back(std::move(line));
+    chat_push(std::move(line));
+    chat_assistant_live_ = true;
+    if (final) chat_finalize_meta(&chat_.back());
   } else if (final && !chat_.empty() && chat_.back().role == ChatRole::Assistant) {
     chat_.back().streaming = false;
   }
-  chat_scroll_ = -1;
+  chat_dirty_ = true;
 }
 
-void App::chat_add_tools(const std::vector<std::string>& names) {
+void App::chat_add_tools(const std::vector<std::string>& names, const std::vector<std::string>& details) {
   if (!conversation_ui() || names.empty()) return;
   if (!chat_.empty() && chat_.back().role == ChatRole::User) chat_.back().streaming = false;
   if (chat_.empty() || chat_.back().role != ChatRole::Tools) {
     ChatLine line;
     line.role = ChatRole::Tools;
-    chat_.push_back(std::move(line));
+    chat_push(std::move(line));
   }
-  for (const std::string& name : names) {
+  ChatLine& line = chat_.back();
+  for (size_t i = 0; i < names.size(); ++i) {
+    const std::string& name = names[i];
     const int8_t kind = work_kind_for(name);
-    chat_.back().tools.push_back(static_cast<uint8_t>(kind ? kind : 0));
+    line.tools.push_back(static_cast<uint8_t>(kind ? kind : 0));
+    line.tool_names.push_back(name);
+    line.tool_details.push_back(i < details.size() ? details[i] : std::string());
+    line.tool_open.push_back(0);
   }
-  chat_scroll_ = -1;
+  // A tools row after an answer closes that turn's assistant bubble.
+  chat_dirty_ = true;
 }
 
 namespace {
@@ -1635,6 +1725,7 @@ void App::h_chat_begin(const json::Value& m) {
   if (!profile_.copots) return;
   wake_display();
   chat_clear();
+  chat_assistant_live_ = false;
   chat_assembling_ = true;
   last_turn_rx_ = now();
   if (session_pending_) {
@@ -1656,7 +1747,7 @@ void App::h_chat_msg(const json::Value& m) {
     ChatLine fresh;
     fresh.id = id;
     fresh.role = role == "user" ? ChatRole::User : ChatRole::Assistant;
-    chat_.push_back(std::move(fresh));
+    chat_push(std::move(fresh));
     line = &chat_.back();
   }
   if (line->text.size() < 16384) {
@@ -1664,17 +1755,30 @@ void App::h_chat_msg(const json::Value& m) {
     line->text.append(chunk.substr(0, room));
   }
   line->streaming = false;
-  chat_scroll_ = -1;
+  if (line->role == ChatRole::Assistant) {
+    if (const uint32_t t = msg_tokens(m)) line->tokens = t;
+    if (const uint32_t ms = msg_ms(m)) line->elapsed_ms = ms;
+  }
+  chat_dirty_ = true;
   last_turn_rx_ = now();
 }
 
 void App::h_chat_tools(const json::Value& m) {
   if (!profile_.copots) return;
   wake_display();
-  std::vector<std::string> names;
+  std::vector<std::string> names, details;
   const json::Value& tools = m["tools"];
-  for (size_t i = 0; i < tools.size() && i < 16; ++i) names.push_back(tools[i].as_string());
-  chat_add_tools(names);
+  const json::Value& det = m["details"];
+  bool has_details = false;
+  for (size_t i = 0; i < tools.size() && i < 16; ++i) {
+    names.push_back(tools[i].as_string());
+    if (det.is_array() && det[i].is_string()) {
+      details.push_back(det[i].as_string());
+      has_details = true;
+    }
+  }
+  if (!has_details) details.clear();
+  chat_add_tools(names, details);
   last_turn_rx_ = now();
 }
 
@@ -1690,7 +1794,7 @@ void App::h_chat_rich(const json::Value& m) {
       ChatLine fresh;
       fresh.id = id;
       fresh.role = ChatRole::Assistant;
-      chat_.push_back(std::move(fresh));
+      chat_push(std::move(fresh));
       line = &chat_.back();
     }
   }
@@ -1718,7 +1822,7 @@ void App::h_chat_rich(const json::Value& m) {
     }
     if (!b.head.empty() || !b.rows.empty()) line->rich.push_back(std::move(b));
   }
-  chat_scroll_ = -1;
+  chat_dirty_ = true;
   last_turn_rx_ = now();
 }
 
@@ -1731,6 +1835,7 @@ void App::h_chat_image(const json::Value& m) {
   for (auto& it : chat_images_rx_)
     if (it.msg == msg && it.seq == seq) rx = &it;
   if (!rx && m["w"].as_int(0) > 0) {
+    if (chat_images_rx_.size() >= 4) chat_images_rx_.erase(chat_images_rx_.begin());
     ChatImageRx fresh;
     fresh.msg = msg;
     fresh.seq = seq;
@@ -1753,7 +1858,13 @@ void App::h_chat_image(const json::Value& m) {
     const std::string part = b64_decode(m["data"].as_string());
     if (rx->b64.size() + part.size() <= 24576) rx->b64 += part;
   }
-  if (m["end"].as_bool() && rx->w > 0 && rx->h > 0 && rx->w * rx->h <= 40000 && !rx->palette.empty()) {
+  if (m["end"].as_bool()) {
+    if (rx->w <= 0 || rx->h <= 0 || rx->w * rx->h > 40000 || rx->palette.empty() ||
+        chat_image_bufs_.size() >= 8) {
+      chat_images_rx_.erase(chat_images_rx_.begin() + (rx - chat_images_rx_.data()));
+      last_turn_rx_ = now();
+      return;
+    }
     const std::string raw = b64_decode(rx->b64);
     std::vector<uint16_t> pixels(static_cast<size_t>(rx->w) * static_cast<size_t>(rx->h), 0);
     size_t out = 0, i = 0;
@@ -1774,7 +1885,7 @@ void App::h_chat_image(const json::Value& m) {
           ChatLine fresh;
           fresh.id = msg;
           fresh.role = ChatRole::Assistant;
-          chat_.push_back(std::move(fresh));
+          chat_push(std::move(fresh));
           line = &chat_.back();
         }
       }
@@ -1785,7 +1896,7 @@ void App::h_chat_image(const json::Value& m) {
       b.pixels = buf.data();
       b.alt = m["alt"].as_string();
       line->rich.push_back(std::move(b));
-      chat_scroll_ = -1;
+      chat_dirty_ = true;
     }
     chat_images_rx_.erase(chat_images_rx_.begin() + (rx - chat_images_rx_.data()));
   }
@@ -1796,7 +1907,7 @@ void App::h_chat_end(const json::Value&) {
   if (!profile_.copots) return;
   chat_assembling_ = false;
   chat_images_rx_.clear();
-  chat_scroll_ = -1;
+  chat_dirty_ = true;
   last_turn_rx_ = now();
 }
 
@@ -1875,7 +1986,11 @@ void App::h_tool(const json::Value& m) {
     turn_timer_on_ = true;
     turn_timer_start_ = now();
   }
-  chat_add_tools({name});
+  chat_add_tools({name}, {tool_detail_from(m)});
+  if (chat_turn_running_ == false) {
+    chat_turn_running_ = true;
+    chat_turn_start_ = turn_timer_start_ ? turn_timer_start_ : now();
+  }
   last_turn_rx_ = now();
 }
 
@@ -1915,8 +2030,9 @@ void App::h_notify(const json::Value& m) {
     ChatLine line;
     line.role = ChatRole::Assistant;
     line.text = reply_;
-    chat_.push_back(std::move(line));
-    chat_scroll_ = -1;
+    chat_push(std::move(line));
+    chat_assistant_live_ = false;
+    chat_dirty_ = true;
   }
   reply_unread_ = true;
   reply_final_ = true;
@@ -2031,7 +2147,10 @@ void App::h_reply(const json::Value& m) {
   turn_takes_screen();
   reply_ = text;
   turn_timer_on_ = false;
-  if (conversation_ui()) chat_note_assistant_live(reply_, true);
+  if (conversation_ui()) {
+    chat_note_assistant_live(reply_, true);
+    if (!chat_.empty() && chat_.back().role == ChatRole::Assistant) chat_finalize_meta(&chat_.back(), &m);
+  }
   reply_final_ = true;
   reply_unread_ = true;
   scroll_ = 0;  // a finished reply is read from the top
@@ -2472,10 +2591,66 @@ bool App::chat_history_at(int x, int y) const {
       choice_showing() || overlay_ != Overlay::None || camera_open_ || alarm_)
     return false;
   if (model_.screen != Screen::Ready && model_.screen != Screen::Thinking &&
-      model_.screen != Screen::Responding && model_.screen != Screen::Listening)
+      model_.screen != Screen::Responding)
     return false;
   if (y < ui_->chat_view_top() || y >= ui_->chat_view_bottom()) return false;
   return ui_->chat_max_scroll(model_) > 0;
+}
+
+bool App::chat_scrollbar_at(int x, int y) const {
+  if (!conversation_ui() || !ui_ || mode_ == Mode::Listening || settings_open() || prompt_showing() ||
+      choice_showing() || overlay_ != Overlay::None || camera_open_ || alarm_)
+    return false;
+  if (model_.screen != Screen::Ready && model_.screen != Screen::Thinking &&
+      model_.screen != Screen::Responding)
+    return false;
+  return ui_->chat_scrollbar_at(model_, x, y);
+}
+
+void App::chat_scrollbar_start(int y) {
+  if (!ui_) return;
+  const int maxs = ui_->chat_max_scroll(model_);
+  if (maxs <= 0) return;
+  chat_scroll_ = std::clamp(ui_->chat_scroll_for_y(model_, y), 0, maxs);
+  update_model();
+}
+
+void App::chat_scrollbar_drag(int y) {
+  if (!ui_) return;
+  const int maxs = ui_->chat_max_scroll(model_);
+  if (maxs <= 0) return;
+  chat_scroll_ = std::clamp(ui_->chat_scroll_for_y(model_, y), 0, maxs);
+  update_model();
+}
+
+void App::chat_scrollbar_end() {
+  if (!ui_) return;
+  const int maxs = ui_->chat_max_scroll(model_);
+  if (maxs <= 0) return;
+  if (chat_scroll_ >= maxs - 6) chat_scroll_ = -1;
+  update_model();
+}
+
+bool App::chat_tool_tap(int x, int y) {
+  if (!conversation_ui() || !ui_ || mode_ == Mode::Listening || settings_open() || prompt_showing() ||
+      choice_showing() || overlay_ != Overlay::None || camera_open_ || alarm_)
+    return false;
+  if (model_.screen != Screen::Ready && model_.screen != Screen::Thinking &&
+      model_.screen != Screen::Responding)
+    return false;
+  if (chat_dirty_) update_model();  // keep model_.chat / chat_ line indices aligned
+  int li = -1, ti = -1;
+  if (!ui_->chat_tool_hit(model_, x, y, li, ti)) return false;
+  if (li < 0 || li >= static_cast<int>(chat_.size())) return false;
+  ChatLine& line = chat_[static_cast<size_t>(li)];
+  if (ti < 0 || ti >= static_cast<int>(line.tools.size())) return false;
+  while (line.tool_open.size() < line.tools.size()) line.tool_open.push_back(0);
+  const uint8_t want = line.tool_open[static_cast<size_t>(ti)] ? 0 : 1;
+  for (ChatLine& l : chat_) std::fill(l.tool_open.begin(), l.tool_open.end(), uint8_t(0));
+  line.tool_open[static_cast<size_t>(ti)] = want;
+  chat_dirty_ = true;
+  update_model();
+  return true;
 }
 
 bool App::chat_drag_start(int y) {
@@ -2999,10 +3174,11 @@ void App::start_listening(bool hands_free) {
   if (alarm_) dismiss_alarm();
   // The ambient session may already have the microphone open: starting it a
   // second time is the port's error, not a new recording.
-  if (!ambient_mic_ && (!hal_.mic || !hal_.mic->start(profile_.mic_rate))) {
+  if (!ambient_mic_ && !wake_mic_ && (!hal_.mic || !hal_.mic->start(profile_.mic_rate))) {
     set_hint_flash(tr(i18n::Msg::MicUnavailable));
     return;
   }
+  wake_mic_ = false;  // the listening session now owns the open microphone
   // Talking over a recording still uploading replaces it: the hub drops its part first.
   if (rec_on_) cancel_upload("replaced");
   end_expression();
@@ -3014,6 +3190,10 @@ void App::start_listening(bool hands_free) {
   mic_pending_.reserve(mic_frame_samples());
   request_id_ = next_id('a');
   level_ = 0;
+  mic_win_n_ = 0;
+  mic_bars_at_ = 0;
+  mic_bars_live_ = false;
+  for (uint8_t& b : mic_bars_) b = 0;
   Vad::Config vc;
   vc.sample_rate = profile_.mic_rate;
   vc.min_threshold = profile_.vad_min_rms;  // the board's microphone level
@@ -3282,14 +3462,108 @@ void App::cancel_turn() {
   set_hint_flash(tr(i18n::Msg::Cancelled));
 }
 
+void App::wake_word_tick() {
+  const uint32_t t = now();
+  if (wake_recording_) {
+    const WakeWord::RecordResult r = wake_word_.record_tick(t);
+    if (r != WakeWord::RecordResult::Running) {
+      wake_word_finish_record(r);
+      return;
+    }
+    if (settings_open() && t - wake_rec_ui_at_ >= 120) {
+      wake_rec_ui_at_ = t;
+      update_model();
+    }
+    return;
+  }
+  const bool want = wake_word_enabled() && can_talk() && mode_ == Mode::Idle && !settings_open() &&
+                    !prompt_showing() && !choice_showing() && overlay_ == Overlay::None && !camera_open_ &&
+                    !alarm_ && !face_down_ && phase_ == Phase::Online && ota_ == Ota::Idle;
+  if (want && !wake_mic_ && !ambient_mic_) {
+    if (hal_.mic->start(profile_.mic_rate)) {
+      wake_mic_ = true;
+      wake_word_.reset_live();
+    }
+  } else if (!want && wake_mic_) {
+    if (mode_ != Mode::Listening && hal_.mic) hal_.mic->stop();
+    wake_mic_ = false;
+  }
+}
+
+void App::wake_word_start_record() {
+  if (!profile_.copots || !hal_.mic || wake_recording_) return;
+  if (wake_mic_) {
+    hal_.mic->stop();
+    wake_mic_ = false;
+  }
+  bool opened = false;
+  if (!ambient_mic_) {
+    if (!hal_.mic->start(profile_.mic_rate)) {
+      check_result_ = tr(i18n::Msg::MicUnavailable);
+      update_model();
+      return;
+    }
+    opened = true;
+  }
+  wake_word_.set_rate(profile_.mic_rate);
+  wake_word_.record_begin(now());
+  wake_recording_ = true;
+  wake_rec_mic_ = opened;
+  wake_rec_ui_at_ = now();
+  check_result_.clear();
+  update_model();
+}
+
+void App::wake_word_cancel_record() {
+  if (!wake_recording_) return;
+  wake_recording_ = false;
+  wake_word_.cancel_record();
+  if (wake_rec_mic_ && !ambient_mic_ && hal_.mic) hal_.mic->stop();
+  wake_rec_mic_ = false;
+}
+
+void App::wake_word_finish_record(WakeWord::RecordResult result) {
+  wake_recording_ = false;
+  if (wake_rec_mic_ && !ambient_mic_ && hal_.mic) hal_.mic->stop();
+  wake_rec_mic_ = false;
+  if (result == WakeWord::RecordResult::Saved) {
+    if (!wake_word_.save(hal_.storage)) check_result_ = tr(i18n::Msg::WakeWordSaveFailed);
+    else check_result_.clear();
+  } else {
+    check_result_ = tr(i18n::Msg::WakeWordTooShort);
+  }
+  if (settings_open()) update_model();
+}
+
+void App::wake_word_trigger() {
+  if (!can_talk() || mode_ != Mode::Idle || settings_open() || !wake_word_enabled()) return;
+  wake_display();
+  wake_word_.reset_live();
+  handsfree_loop_ = talk_mode_ == TalkMode::HandsFree;
+  start_listening(true);
+  update_model();
+}
+
 void App::on_mic_samples(const int16_t* samples, size_t count) {
   // Ambient capture reads the same codec input as PTT, with its own speech
   // detector, and only while the owner's session is listening: during a dialog
   // the recorder is paused, so not one background frame is kept.
-  if (ambient_.mode() == copots::AmbientMode::Listening && count > 0) {
+  if (ambient_.mode() == copots::AmbientMode::Listening && count > 0 && !wake_recording_) {
     const bool speech = rms(samples, count) >= profile_.vad_min_rms;
     ambient_.on_speech(speech, now());
     ambient_.feed(samples, count, now());
+  }
+  if (count > 0 && wake_recording_) {
+    const WakeWord::RecordResult r = wake_word_.record_feed(samples, count, now());
+    if (r != WakeWord::RecordResult::Running) {
+      wake_word_finish_record(r);
+      return;
+    }
+  }
+  if (count > 0 && wake_word_.has_template() && mode_ == Mode::Idle && !wake_recording_ &&
+      (wake_mic_ || ambient_mic_) && wake_word_.feed(samples, count, now())) {
+    wake_word_trigger();
+    return;
   }
   if (hardware_check_ == HardwareCheck::Microphone) {
     level_ = level_percent(rms(samples, count));
@@ -3298,6 +3572,44 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
   }
   if (mode_ != Mode::Listening || count == 0) return;
   level_ = level_percent(rms(samples, count));
+  // Real-time 16-band microphone equalizer for the Listening screen: keep the
+  // last 512 input samples and measure log-spaced speech bands with Goertzel.
+  {
+    if (count >= mic_win_.size()) {
+      std::memcpy(mic_win_.data(), samples + (count - mic_win_.size()), mic_win_.size() * sizeof(int16_t));
+      mic_win_n_ = mic_win_.size();
+    } else {
+      if (mic_win_n_ + count > mic_win_.size()) {
+        const size_t drop = mic_win_n_ + count - mic_win_.size();
+        std::memmove(mic_win_.data(), mic_win_.data() + drop, (mic_win_n_ - drop) * sizeof(int16_t));
+        mic_win_n_ -= drop;
+      }
+      std::memcpy(mic_win_.data() + mic_win_n_, samples, count * sizeof(int16_t));
+      mic_win_n_ += count;
+    }
+    const uint32_t tnow = now();
+    if (mic_win_n_ >= mic_win_.size() && (mic_bars_at_ == 0 || tnow - mic_bars_at_ >= 40)) {
+      const float rate = static_cast<float>(profile_.mic_rate > 0 ? profile_.mic_rate : 24000);
+      const float pi2 = 6.28318530718f;
+      for (int b = 0; b < 16; ++b) {
+        const float frac = static_cast<float>(b) / 15.0f;
+        const float f = 160.0f * std::pow(22.0f, frac);  // 160 Hz .. 3.5 kHz
+        const float coeff = 2.0f * std::cos(pi2 * f / rate);
+        float s1 = 0.0f, s2 = 0.0f;
+        for (int16_t v : mic_win_) {
+          const float s0 = static_cast<float>(v) + coeff * s1 - s2;
+          s2 = s1;
+          s1 = s0;
+        }
+        const float mag = std::max(0.0f, s1 * s1 + s2 * s2 - coeff * s1 * s2);
+        const float db = 20.0f * std::log10f(std::sqrt(mag) / static_cast<float>(mic_win_.size()) + 1e-9f);
+        const int level = static_cast<int>((db + 5.0f) * 100.0f / 70.0f);
+        mic_bars_[b] = static_cast<uint8_t>(std::clamp(level, 0, 100));
+      }
+      mic_bars_at_ = tnow;
+      mic_bars_live_ = true;
+    }
+  }
   if (rec_on_) {
     const size_t dropped = count - rec_.append(samples, count);
     if (dropped) mic_unsent_ += static_cast<uint32_t>((dropped + mic_frame_samples() - 1) / mic_frame_samples());
@@ -3773,6 +4085,7 @@ void App::tick() {
   motion_tick();
   clock_tick();
   settings_tick();
+  wake_word_tick();
   camera_tick();
   phone_tick();
 
@@ -4456,12 +4769,21 @@ void App::update_model() {
   choice_front_ = m.screen == Screen::Choice;
   if (choice_front_ && !choice_was_front) choice_since_ = now();
   if (conv) {
-    m.chat = chat_;
+    if (chat_dirty_) {
+      m.chat = chat_;
+      chat_dirty_ = false;
+    }
     m.chat_scroll = chat_scroll_;
+    for (int i = 0; i < 16; ++i) m.mic_bars[i] = mic_bars_[i];
+    m.mic_bars_live = mic_bars_live_ && mode_ == Mode::Listening;
     if (mode_ == Mode::Thinking) {
       if (!turn_timer_on_) {
         turn_timer_on_ = true;
         turn_timer_start_ = now();
+      }
+      if (!chat_turn_running_) {
+        chat_turn_running_ = true;
+        chat_turn_start_ = turn_timer_start_;
       }
     } else {
       turn_timer_on_ = false;

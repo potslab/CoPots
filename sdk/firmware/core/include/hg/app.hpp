@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,7 @@
 #include "hg/tones.hpp"
 #include "hg/ui.hpp"
 #include "hg/vad.hpp"
+#include "hg/wake_word.hpp"
 
 namespace hg {
 
@@ -305,6 +307,13 @@ class App {
   bool chat_drag_start(int y);
   void chat_drag_to(int y);
   void chat_drag_end();
+  // The transcript scrollbar takes over a touch that starts on it (no tap action),
+  // and a tap on a tool icon expands/collapses its info instead of talking.
+  bool chat_scrollbar_at(int x, int y) const;
+  void chat_scrollbar_start(int y);
+  void chat_scrollbar_drag(int y);
+  void chat_scrollbar_end();
+  bool chat_tool_tap(int x, int y);
   std::string agent_profile_name() const;
   // Returns true when this input only wakes a sleeping display.
   bool wake_display();
@@ -447,8 +456,23 @@ class App {
   void chat_clear();
   void chat_note_user_live(const std::string& text);
   void chat_note_assistant_live(const std::string& text, bool final);
-  void chat_add_tools(const std::vector<std::string>& names);
+  void chat_add_tools(const std::vector<std::string>& names,
+                      const std::vector<std::string>& details = {});
   ChatLine* chat_line_by_id(const std::string& id);
+  void chat_push(ChatLine line);
+  void chat_finalize_meta(ChatLine* line, const json::Value* msg = nullptr, bool use_elapsed = true);
+  // Wake word: recorded through Settings, matched on-device while idle.
+  WakeWord wake_word_;
+  bool wake_mic_ = false;
+  bool wake_recording_ = false;
+  bool wake_rec_mic_ = false;
+  uint32_t wake_rec_ui_at_ = 0;
+  void wake_word_tick();
+  void wake_word_start_record();
+  void wake_word_cancel_record();
+  void wake_word_finish_record(WakeWord::RecordResult result);
+  void wake_word_trigger();
+  bool wake_word_enabled() const { return profile_.copots && hal_.mic && wake_word_.has_template(); }
   bool conversation_ui() const { return profile_.copots && profile_.touch_screen; }
   // What the agent is doing right now, for the character's work pool: the tool
   // it is running ({"type":"tool","name":"web_search"}), or a status/filler
@@ -727,7 +751,7 @@ class App {
   enum class Menu : uint8_t { Closed, Volume, Brightness, Outfit, Background, Banter, Tempo, Mini, TalkMode, TouchTalk, Profile, ProfileGrid, Microphone, Speaker, Display, Inputs,
                               Camera, Info, Power, BatteryAlert, BatteryAlertSound, ChargingNotice, ChargingSound, ChargedNotice, ChargedSound,
                               WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiSetup, Phone, Language, DoubleHome,
-                              WakeTalk, Animation, SdLog, Back };
+                              WakeTalk, WakeWord, Animation, SdLog, Back };
   enum class HardwareCheck : uint8_t { None, Microphone, Speaker, Display, Inputs };
   Menu menu_ = Menu::Closed;
   int16_t profile_cursor_ = 0;   // the profile grid's button cursor; the last cell is Settings
@@ -1033,6 +1057,16 @@ class App {
   std::vector<ChatLine> chat_;
   int chat_scroll_ = -1;            // -1 pinned to the newest line
   bool chat_assembling_ = false;    // inside chat.begin..chat.end
+  bool chat_dirty_ = true;          // chat_ changed since the UI model copied it
+  bool chat_assistant_live_ = false;  // current turn already has its assistant bubble
+  uint32_t chat_turn_start_ = 0;    // request start used for the reply-time line
+  bool chat_turn_running_ = false;
+  // Live microphone equalizer bands (computed in on_mic_samples while recording).
+  uint8_t mic_bars_[16] = {};
+  bool mic_bars_live_ = false;
+  std::array<int16_t, 512> mic_win_{};
+  size_t mic_win_n_ = 0;
+  uint32_t mic_bars_at_ = 0;
   uint32_t turn_timer_start_ = 0;   // when the request entered Thinking
   bool turn_timer_on_ = false;
   // Image transfers (pal4-RLE) addressed by msg id + seq; decoded buffers stay

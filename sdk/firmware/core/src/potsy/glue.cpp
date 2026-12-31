@@ -112,7 +112,7 @@ const char* background_label() {
 }
 
 void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, bool talking,
-               int8_t work, bool listening) {
+               int8_t work, bool listening, int bubble_rise) {
   static uint32_t last_now = 0;
   seed_unlock();
 
@@ -128,11 +128,14 @@ void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, b
   Potsy::setWork(work > 0 ? static_cast<uint8_t>(work) : 0);
   // The mic is open: he leans in and holds, and nothing else plays over it.
   Potsy::setListening(listening);
+  // The conversation layout pins his own chatter bubble just under the top bar.
+  Potsy::setBubbleRiseTo(bubble_rise);
   // No external bubble feed on purpose: the recognized request and the agent's
   // reply are shown in the caption band below him, and feeding them here made
   // his bubble flicker with every streamed chunk. The bubble above his head
   // carries only his own idle chatter (his pools, picked by his state machine).
   Potsy::tick(t, cx, top_y, avail_h, now_ms, advance, 0.5f);
+  Potsy::setBubbleRiseTo(-1);
 }
 
 void draw_mini_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms) {

@@ -672,9 +672,19 @@ void Ui::draw_frame(const UiModel& m) {
                         .val(m.turn_active ? (m.now_ms - m.turn_started_ms) / 1000 : 0u)
                         .add(m.face ? m.face->hash : std::string()).get();
     for (const ChatLine& line : m.chat) {
-      stat = Hash().val(stat).val(line.role).val(line.streaming).add(line.text).add(std::to_string(line.tools.size())).get();
-      for (uint8_t t : line.tools) stat = Hash().val(stat).val(t).get();
+      stat = Hash().val(stat).val(line.role).val(line.streaming).add(line.text).add(std::to_string(line.tools.size()))
+                 .val(line.tokens).val(line.elapsed_ms).get();
+      for (size_t ti = 0; ti < line.tools.size(); ++ti) {
+        stat = Hash().val(stat).val(line.tools[ti]).get();
+        if (ti < line.tool_names.size()) stat = Hash().val(stat).add(line.tool_names[ti]).get();
+        if (ti < line.tool_details.size()) stat = Hash().val(stat).add(line.tool_details[ti]).get();
+        if (ti < line.tool_open.size()) stat = Hash().val(stat).val(line.tool_open[ti]).get();
+      }
       stat = Hash().val(stat).add(std::to_string(line.rich.size())).get();
+    }
+    if (m.mic_bars_live || m.listening) {
+      stat = Hash().val(stat).val(m.mic_bars_live).get();
+      for (uint8_t b : m.mic_bars) stat = Hash().val(stat).val(b).get();
     }
     uint32_t anim = hero_anim_key(m);
     if (m.turn_active && m.animate) anim ^= 0x9E3779B9u * (m.frame + 1);
@@ -2086,25 +2096,44 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
   const int y0 = layout_.top_h;
   const int y1 = info_.height - layout_.bottom_h;
   const int lh = Canvas::line_height(s);
-  // Potsy's backdrop: the DIGITAL rain behind him (glue decides). Anything
-  // else keeps the plain dark fill.
-  if (!(m.potsy && potsy_glue::paint_background(c, 0, y0, w, y1 - y0, m.now_ms))) {
+  // Potsy's backdrop: the animated scene behind him (glue decides). Hidden
+  // while the microphone is open: the scene is the heaviest thing on screen
+  // and listening must stay responsive. Anything else keeps the plain fill.
+  const bool listening_now = m.listening || m.screen == Screen::Listening;
+  if (!(m.potsy && !listening_now && potsy_glue::paint_background(c, 0, y0, w, y1 - y0, m.now_ms))) {
     c.fill_rect(0, y0, w, y1 - y0, bg_);
   }
 
   if (conversation_mode(m)) {
-    // CoPots touch conversation: a compact Potsy just under the top bar with
-    // the scrollable transcript taking every pixel below him.
-    const int compact_h = chat_compact_hero_h();
+    // CoPots touch conversation. Listening has its own screen: a large Potsy
+    // in the top part and the incoming microphone equalizer below. Otherwise a
+    // compact Potsy sits at the very top (his chatter bubble 5 px under the top
+    // bar) and the transcript starts right under his soles.
+    if (m.listening || m.screen == Screen::Listening) {
+      const int topY = y0 + 6;
+      const int hero_h = std::max(56, (y1 - y0) * 58 / 100);
+      if (m.potsy) {
+        potsy_glue::draw_hero(c, w / 2, topY, hero_h, m.now_ms, false, 0, true, topY - 1);
+      } else {
+        HeroGeom gg;
+        gg.size = std::min(180, hero_h);
+        gg.x = (w - gg.size) / 2;
+        gg.y = topY;
+        draw_mascot_hero(c, m, gg, gg.size, gg.x, gg.y);
+      }
+      draw_equalizer(c, m, chat_eq_top(), y1);
+      if (m.turn_active) draw_turn_timer(c, m);
+      return;
+    }
+    const int topY = y0 + 6;
+    const int avail = chat_hero_avail_h();
     if (m.potsy) {
-      const int size = std::min(96, compact_h - 4);
-      const int drawn = size * 4 / 5;
-      potsy_glue::draw_hero(c, w / 2, y0 + 2 + drawn, drawn, m.now_ms, m.speaking, m.work, m.listening);
+      potsy_glue::draw_hero(c, w / 2, topY, avail, m.now_ms, m.speaking, m.work, false, topY - 1);
     } else {
       HeroGeom gg;
-      gg.size = std::min(96, compact_h - 8);
+      gg.size = std::min(96, avail);
       gg.x = (w - gg.size) / 2;
-      gg.y = y0 + 2;
+      gg.y = topY;
       draw_mascot_hero(c, m, gg, gg.size, gg.x, gg.y);
     }
     draw_chat(c, m, y0, y1);
@@ -2932,21 +2961,62 @@ bool Ui::conversation_mode(const UiModel& m) const {
   }
 }
 
-int Ui::chat_compact_hero_h() const {
-  return std::min(100, std::max(60, layout_.main_h / 3));
+int Ui::chat_hero_avail_h() const {
+  // Compact hero height: the transcript below is ~3 px shorter than the old
+  // layout and starts exactly under his soles.
+  return std::clamp(layout_.main_h * 31 / 100, 48, 84);
 }
 
-int Ui::chat_view_top() const { return layout_.top_h + chat_compact_hero_h() + 1; }
+int Ui::chat_compact_hero_h() const { return 8 + chat_hero_avail_h(); }
+
+int Ui::chat_view_top() const { return layout_.top_h + chat_compact_hero_h(); }
 
 int Ui::chat_view_bottom() const { return info_.height - layout_.bottom_h - 1; }
+
+int Ui::chat_eq_top() const {
+  const int y0 = layout_.top_h, y1 = info_.height - layout_.bottom_h;
+  const int hero_h = std::max(56, (y1 - y0) * 58 / 100);
+  return y0 + 6 + hero_h + 2;
+}
+
+std::vector<std::string> Ui::chat_tool_info(const ChatBubble& b, size_t i, int s) const {
+  std::string label = i < b.tool_names.size() ? b.tool_names[i] : std::string();
+  if (label.empty()) label = "tool";
+  if (i < b.tool_details.size() && !b.tool_details[i].empty() && b.tool_details[i] != label)
+    label += ": " + b.tool_details[i];
+  const int maxw = std::max(40, (b.w ? b.w : info_.width) - 20 * s);
+  const int cols = std::max(8, (maxw + font::kCellWidth * s - 1) / (font::kCellWidth * s));
+  return wrap_text(label, cols);
+}
+
+std::string Ui::chat_meta_text(const ChatLine& line, i18n::Lang lang) const {
+  const bool ru = lang == i18n::Lang::Ru;
+  std::string out;
+  if (line.tokens) out = std::to_string(line.tokens) + (ru ? " ток." : " tok");
+  if (line.elapsed_ms) {
+    char buf[32];
+    if (line.elapsed_ms >= 60000u)
+      std::snprintf(buf, sizeof(buf), "%u:%02u", static_cast<unsigned>(line.elapsed_ms / 60000u),
+                    static_cast<unsigned>((line.elapsed_ms / 1000u) % 60u));
+    else
+      std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(line.elapsed_ms) / 1000.0);
+    if (!out.empty()) out += ", ";
+    out += buf;
+    out += ru ? " с" : " s";
+  }
+  return out;
+}
 
 std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& total_h) const {
   const int s = layout_.scale;
   const int lh = Canvas::line_height(s);
   const int margin = 3 * s;
+  // Keep the transcript clear of the right-edge scrollbar strip.
+  const int right_margin = 9 * s;
   const int pad_x = 4 * s, pad_y = 3 * s;
-  const int maxw = std::max(40 * s, width * 86 / 100);
+  const int maxw = std::max(40 * s, std::min(width * 86 / 100, width - margin - right_margin));
   const int gap = 4 * s;
+  const int meta_s = std::max(1, s - 1);
   std::vector<ChatBubble> out;
   int y = 0;
   for (size_t i = 0; i < m.chat.size(); ++i) {
@@ -2954,10 +3024,17 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
     if (line.role == ChatRole::Tools) {
       ChatBubble b;
       b.line = &line;
-      b.tools = line.tools;
-      size_t j = i + 1;
+      size_t j = i;
       while (j < m.chat.size() && m.chat[j].role == ChatRole::Tools) {
-        for (uint8_t t : m.chat[j].tools) b.tools.push_back(t);
+        const ChatLine& src = m.chat[j];
+        for (size_t k = 0; k < src.tools.size(); ++k) {
+          b.tools.push_back(src.tools[k]);
+          b.tool_names.push_back(k < src.tool_names.size() ? src.tool_names[k] : std::string());
+          b.tool_details.push_back(k < src.tool_details.size() ? src.tool_details[k] : std::string());
+          b.tool_open.push_back(k < src.tool_open.size() ? src.tool_open[k] : uint8_t(0));
+          b.tool_lines.push_back(static_cast<int>(j));
+          b.tool_idx.push_back(static_cast<int>(k));
+        }
         ++j;
       }
       i = j - 1;
@@ -2968,7 +3045,14 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
       b.x = margin;
       b.y = y;
       b.w = std::min(maxw, cols * chip + std::max(0, cols - 1) * chip_gap + 8 * s);
-      b.h = rows * (chip + 2 * s) + 4 * s;
+      int cursor = 2 * s + rows * (chip + 2 * s);
+      for (size_t k = 0; k < b.tools.size(); ++k) {
+        if (!b.tool_open[k]) continue;
+        const auto lines = chat_tool_info(b, k, s);
+        cursor += 3 * s + static_cast<int>(lines.size()) * lh + 4 * s;
+      }
+      b.tools_h = cursor + 2 * s;
+      b.h = b.tools_h;
       b.text_y = b.y + 2 * s;
       b.text_h = b.h - 4 * s;
       out.push_back(std::move(b));
@@ -2985,7 +3069,7 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
       b.line = &line;
       b.user = true;
       b.w = std::clamp(max_cols * font::kCellWidth * s + 2 * pad_x, 28 * s, maxw);
-      b.x = width - margin - b.w;
+      b.x = width - right_margin - b.w;
       b.y = y;
       b.h = static_cast<int>(lines.size()) * lh + 2 * pad_y;
       b.text_y = b.y + pad_y;
@@ -2994,13 +3078,14 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
       y += out.back().h + gap;
       continue;
     }
-    // Assistant: Markdown/rich blocks in a left-aligned bubble.
+    // Assistant: Markdown/rich blocks in a left-aligned bubble, with the token
+    // count and reply time in a quiet line under the text.
     std::vector<rich::Block> blocks = line.rich;
     if (!line.text.empty()) {
       auto md = rich::parse_markdown(line.text);
       blocks.insert(blocks.end(), md.begin(), md.end());
     }
-    if (blocks.empty()) continue;
+    if (blocks.empty() && line.tokens == 0 && line.elapsed_ms == 0) continue;
     const int inner = maxw - 2 * pad_x;
     const rich::Doc doc = rich::layout(blocks, inner, s);
     ChatBubble b;
@@ -3009,9 +3094,10 @@ std::vector<Ui::ChatBubble> Ui::chat_layout(const UiModel& m, int width, int& to
     b.x = margin;
     b.y = y;
     b.w = maxw;
-    b.h = doc.height + 2 * pad_y;
+    const int meta_h = (line.tokens || line.elapsed_ms) ? Canvas::line_height(meta_s) + 2 * s : 0;
     b.text_y = b.y + pad_y;
     b.text_h = doc.height;
+    b.h = doc.height + 2 * pad_y + meta_h;
     out.push_back(std::move(b));
     y += out.back().h + gap;
   }
@@ -3024,6 +3110,29 @@ int Ui::chat_max_scroll(const UiModel& m) const {
   chat_layout(m, info_.width, total);
   const int view = std::max(1, chat_view_bottom() - chat_view_top());
   return std::max(0, total - view);
+}
+
+void Ui::draw_chat_scrollbar(Canvas& c, const UiModel& m, int top, int bottom, int total, int view, int offset) {
+  (void)m;
+  const int s = layout_.scale;
+  const int w = info_.width;
+  const int max_scroll = std::max(0, total - view);
+  if (max_scroll <= 0 || bottom <= top) return;
+  const int sb_w = std::max(3, 3 * s);
+  const int sb_x = w - sb_w - 3 * s;
+  const int track_h = bottom - top;
+  const uint16_t track = rgb565(17, 24, 35);
+  const uint16_t thumb = kAccent;
+  c.fill_round_rect(sb_x, top, sb_w, track_h, sb_w / 2, track);
+  const int thumb_h = std::clamp(track_h * view / std::max(1, total), 18 * s, track_h);
+  const int range = std::max(1, track_h - thumb_h);
+  const int y = top + (range * std::clamp(offset, 0, max_scroll)) / max_scroll;
+  c.fill_round_rect(sb_x - 1, y, sb_w + 2, thumb_h, (sb_w + 2) / 2, thumb);
+  // Stylised grip: two dim ticks in the middle of the thumb.
+  if (thumb_h >= 12 * s) {
+    c.fill_rect(sb_x + 1, y + thumb_h / 2 - 2 * s, sb_w - 2, 1, rgb565(20, 35, 48));
+    c.fill_rect(sb_x + 1, y + thumb_h / 2 + s, sb_w - 2, 1, rgb565(20, 35, 48));
+  }
 }
 
 void Ui::draw_chat(Canvas& c, const UiModel& m, int y0, int y1) {
@@ -3039,6 +3148,7 @@ void Ui::draw_chat(Canvas& c, const UiModel& m, int y0, int y1) {
   const int offset = m.chat_scroll < 0 ? max_scroll : std::clamp(m.chat_scroll, 0, max_scroll);
   const int base = top - offset;
   const int pad_x = 4 * s, pad_y = 3 * s;
+  const int meta_s = std::max(1, s - 1);
   constexpr uint16_t kPanel = rgb565(19, 26, 38);
   constexpr uint16_t kUserFill = rgb565(30, 76, 126);
   for (const ChatBubble& b : bubbles) {
@@ -3071,7 +3181,110 @@ void Ui::draw_chat(Canvas& c, const UiModel& m, int y0, int y1) {
       const rich::Doc doc = rich::layout(blocks, b.w - 2 * pad_x, s);
       rich::draw(c, doc, b.x + pad_x, by + pad_y, b.w - 2 * pad_x, b.text_h, top, bottom, s, kText, kDim, kAccent,
                  kPanel);
+      const std::string meta = chat_meta_text(*b.line, m.lang);
+      if (!meta.empty()) {
+        const int my = by + pad_y + doc.height + 2 * s;
+        const int mh = Canvas::line_height(meta_s);
+        if (my + mh > top && my < bottom) {
+          const int mcols = std::max(1, (b.w - 2 * pad_x) / (font::kCellWidth * meta_s));
+          c.text(b.x + pad_x, my, fit(meta, mcols), meta_s, kDim);
+        }
+      }
     }
+  }
+  if (max_scroll > 0) draw_chat_scrollbar(c, m, top, bottom, total, view, offset);
+}
+
+bool Ui::chat_scrollbar_at(const UiModel& m, int x, int y) const {
+  if (!conversation_mode(m) || m.listening || m.screen == Screen::Listening) return false;
+  if (m.chat.empty()) return false;
+  int total = 0;
+  chat_layout(m, info_.width, total);
+  const int top = chat_view_top(), bottom = chat_view_bottom();
+  const int view = std::max(1, bottom - top);
+  if (total <= view) return false;
+  if (y < top || y >= bottom) return false;
+  const int hit_x = info_.width - 14 * layout_.scale;
+  return x >= hit_x;
+}
+
+int Ui::chat_scroll_for_y(const UiModel& m, int y) const {
+  int total = 0;
+  chat_layout(m, info_.width, total);
+  const int top = chat_view_top(), bottom = chat_view_bottom();
+  const int view = std::max(1, bottom - top);
+  const int max_scroll = std::max(0, total - view);
+  if (max_scroll <= 0) return 0;
+  const int s = layout_.scale;
+  const int thumb_h = std::clamp(view * view / std::max(1, total), 18 * s, view);
+  const int range = std::max(1, view - thumb_h);
+  const int thumb_top = std::clamp(y - thumb_h / 2, top, top + range);
+  return static_cast<int>((static_cast<int64_t>(max_scroll) * (thumb_top - top)) / range);
+}
+
+bool Ui::chat_tool_hit(const UiModel& m, int x, int y, int& line_idx, int& tool_idx) const {
+  if (!conversation_mode(m) || m.listening || m.screen == Screen::Listening) return false;
+  const int top = chat_view_top(), bottom = chat_view_bottom();
+  if (y < top || y >= bottom) return false;
+  int total = 0;
+  const auto bubbles = chat_layout(m, info_.width, total);
+  const int view = std::max(1, bottom - top);
+  const int max_scroll = std::max(0, total - view);
+  const int offset = m.chat_scroll < 0 ? max_scroll : std::clamp(m.chat_scroll, 0, max_scroll);
+  const int base = top - offset;
+  const int s = layout_.scale;
+  const int chip = 22 * s, chip_gap = 4 * s;
+  for (const ChatBubble& b : bubbles) {
+    if (!b.line || b.line->role != ChatRole::Tools || b.tools.empty()) continue;
+    const int by = base + b.y;
+    const int cols = std::max(1, ((b.w - 8 * s) + chip_gap) / (chip + chip_gap));
+    for (size_t i = 0; i < b.tools.size(); ++i) {
+      const int row = static_cast<int>(i) / cols, col = static_cast<int>(i) % cols;
+      const int tx = b.x + 4 * s + col * (chip + chip_gap);
+      const int ty = by + 2 * s + row * (chip + 2 * s);
+      if (x >= tx && x < tx + chip && y >= ty && y < ty + chip) {
+        if (i < b.tool_lines.size() && i < b.tool_idx.size()) {
+          line_idx = b.tool_lines[i];
+          tool_idx = b.tool_idx[i];
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+void Ui::draw_equalizer(Canvas& c, const UiModel& m, int y0, int y1) {
+  if (y1 <= y0) return;
+  const int s = layout_.scale;
+  const int w = info_.width;
+  const int margin = 10 * s;
+  const int gap = 3 * s;
+  const int n = 16;
+  const int avail_w = std::max(16, w - 2 * margin);
+  const int bw = std::max(2, (avail_w - (n - 1) * gap) / n);
+  const int mid = (y0 + y1) / 2;
+  const int maxh = std::max(6, (y1 - y0) / 2 - 5 * s);
+  const float t = static_cast<float>(m.now_ms) / 1000.0f;
+  const float base = 0.10f + 0.55f * static_cast<float>(m.level) / 100.0f;
+  constexpr uint16_t kEqDim = rgb565(20, 58, 52);
+  c.fill_round_rect(margin, mid, avail_w, 1, 0, kFaint);
+  for (int i = 0; i < n; ++i) {
+    float v;
+    if (m.mic_bars_live) {
+      v = static_cast<float>(m.mic_bars[i]) / 100.0f;
+    } else {
+      // No microphone frame yet (or a test model): a clearly synthetic idle wave.
+      const float wave = 0.5f + 0.5f * std::sin(i * 0.85f + t * (3.2f + (i % 3) * 0.7f));
+      v = base * (0.55f + 0.45f * wave) * (0.75f + 0.25f * std::sin(i * 1.7f - t * 1.4f));
+    }
+    v = std::clamp(v, 0.0f, 1.0f);
+    const int bh = std::clamp(static_cast<int>(maxh * std::sqrt(v)), 2, maxh);
+    const int x = margin + i * (bw + gap);
+    const uint16_t colr = (i < 3 || i >= n - 3) ? kGreen : kAccent;
+    c.fill_round_rect(x, mid - bh, bw, bh * 2, std::max(1, bw / 2), kEqDim);
+    c.fill_round_rect(x, mid - bh, bw, bh, std::max(1, bw / 2), colr);
+    c.fill_round_rect(x, mid, bw, bh, std::max(1, bw / 2), kGreen);
   }
 }
 
@@ -3129,17 +3342,39 @@ void Ui::draw_chat_tools(Canvas& c, const ChatBubble& b, int y0, int y1, int s) 
   const int chip = 22 * s, chip_gap = 4 * s;
   const int maxw = b.w - 8 * s;
   const int cols = std::max(1, (maxw + chip_gap) / (chip + chip_gap));
+  const int lh = Canvas::line_height(s);
   constexpr uint16_t kChipBg = rgb565(24, 33, 46);
+  constexpr uint16_t kInfoBg = rgb565(13, 20, 30);
   for (size_t i = 0; i < b.tools.size(); ++i) {
     const int row = static_cast<int>(i) / cols, col = static_cast<int>(i) % cols;
     const int x = b.x + 4 * s + col * (chip + chip_gap);
     const int y = b.y + 2 * s + row * (chip + 2 * s);
     if (y + chip <= top || y >= bottom) continue;
-    c.fill_round_rect(x, y, chip, chip, 4 * s, kFaint);
+    const bool open = i < b.tool_open.size() && b.tool_open[i];
+    c.fill_round_rect(x, y, chip, chip, 4 * s, open ? kAccent : kFaint);
     c.fill_round_rect(x + 1, y + 1, chip - 2, chip - 2, 3 * s, kChipBg);
     const uint8_t kind = b.tools[i];
-    const uint16_t colr = kind == 2 ? kBlue : kind == 7 ? kGreen : kind == 6 ? kAccent : kText;
+    const uint16_t colr = open ? kAccent : kind == 2 ? kBlue : kind == 7 ? kGreen : kind == 6 ? kAccent : kText;
     draw_tool_icon(c, x + chip / 2, y + chip / 2, kind, colr, s);
+  }
+  if (b.tools.empty()) return;
+  const int rows = (static_cast<int>(b.tools.size()) + cols - 1) / cols;
+  int cursor = b.y + 2 * s + rows * (chip + 2 * s);
+  for (size_t i = 0; i < b.tools.size(); ++i) {
+    if (i >= b.tool_open.size() || !b.tool_open[i]) continue;
+    const auto lines = chat_tool_info(b, i, s);
+    const int ph = static_cast<int>(lines.size()) * lh + 4 * s;
+    const int py = cursor + 3 * s;
+    if (py + ph > top && py < bottom) {
+      c.fill_round_rect(b.x + 4 * s, py, b.w - 8 * s, ph, 3 * s, kInfoBg);
+      c.rect(b.x + 4 * s, py, b.w - 8 * s, ph, kFaint);
+      int ty = py + 2 * s;
+      for (const auto& l : lines) {
+        if (ty + lh > top && ty < bottom) c.text(b.x + 8 * s, ty, l, s, i == 0 ? kAccent : kText);
+        ty += lh;
+      }
+    }
+    cursor = py + ph;
   }
 }
 

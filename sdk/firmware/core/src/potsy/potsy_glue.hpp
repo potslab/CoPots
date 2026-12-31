@@ -19,7 +19,7 @@ void set_storage(hg::Storage* store);
 // caption band below him, never in the bubble.
 // `listening` is the mic being open: he leans in and holds instead of idling.
 void draw_hero(hg::Canvas& c, int cx, int top_y, int avail_h, uint32_t now_ms, bool talking,
-               int8_t work = 0, bool listening = false);
+               int8_t work = 0, bool listening = false, int bubble_rise = -1);
 
 // Paints the hero band's backdrop. Always true (it drew): the eleven scenes
 // are PotsWatch-CYD's renderers ported whole (potswatch_bg.cpp). They are

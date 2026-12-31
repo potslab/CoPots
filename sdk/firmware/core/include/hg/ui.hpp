@@ -107,9 +107,16 @@ struct ChatLine {
   ChatRole role = ChatRole::Assistant;
   std::string text;                    // User/Assistant: Markdown or plain text
   std::vector<uint8_t> tools;          // Tools: icon kinds
+  std::vector<std::string> tool_names;   // Tools: names, parallel to `tools`
+  std::vector<std::string> tool_details; // Tools: optional info shown when expanded
+  std::vector<uint8_t> tool_open;        // Tools: 1 when its info panel is expanded
   std::vector<rich::Block> rich;       // optional structured blocks (after `text`)
   bool streaming = false;              // Assistant bubble still growing
   std::string id;                      // protocol message id (chat.msg / chat.rich)
+  // Under an assistant bubble: tokens spent on the reply and how long it took.
+  // Filled from app metadata when present; elapsed_ms is measured locally too.
+  uint32_t tokens = 0;
+  uint32_t elapsed_ms = 0;
 };
 
 struct UiModel {
@@ -220,6 +227,11 @@ struct UiModel {
   // The mic is open (Potsy leans in and holds instead of idling). Set from the
   // app's listening mode; the mascot ignores it.
   bool listening = false;
+  // Live microphone equalizer for the conversation Listening screen: 16 bands
+  // 0..100, filled from the incoming PCM while recording. `mic_bars_live` is
+  // false before the first frame (the UI then draws a gentle simulated wave).
+  uint8_t mic_bars[16] = {};
+  bool mic_bars_live = false;
   uint32_t now_ms = 0;
   // CoPots touch-screen conversation layout (compact Potsy on top, scrollable
   // chat bubbles below, tool icon rows, request timer under the battery).
@@ -304,6 +316,13 @@ class Ui {
   int chat_view_top() const;
   int chat_view_bottom() const;
   int chat_compact_hero_h() const;
+  // Tap on a tool icon in the transcript: true when (x,y) lands on one, with the
+  // source ChatLine index and that line's parallel `tools` index returned.
+  bool chat_tool_hit(const UiModel& m, int x, int y, int& line_idx, int& tool_idx) const;
+  // The transcript scrollbar (drawn on the right edge while the history overflows):
+  // hit test and mapping of a finger y to a scroll offset.
+  bool chat_scrollbar_at(const UiModel& m, int x, int y) const;
+  int chat_scroll_for_y(const UiModel& m, int y) const;
   // A structured card: whether the model is one, the lines it has (the body's, then its items) and
   // how many fit under its progress bar; the pixels a module of a code gets in the content band
   // (0: the code does not fit), and the largest code version that fits there (0: none).
@@ -441,12 +460,24 @@ class Ui {
     int text_y = 0;
     int text_h = 0;
     std::vector<uint8_t> tools;
+    std::vector<std::string> tool_names;    // parallel to `tools`
+    std::vector<std::string> tool_details;  // parallel to `tools`
+    std::vector<uint8_t> tool_open;         // parallel to `tools`
+    std::vector<int> tool_lines;            // source ChatLine index per tool
+    std::vector<int> tool_idx;              // index inside that line's `tools`
+    int tools_h = 0;                        // height of the icon grid + expanded panels
   };
   std::vector<ChatBubble> chat_layout(const UiModel& m, int width, int& total_h) const;
   void draw_chat(Canvas& c, const UiModel& m, int y0, int y1);
   void draw_chat_tools(Canvas& c, const ChatBubble& b, int y0, int y1, int s);
+  void draw_chat_scrollbar(Canvas& c, const UiModel& m, int top, int bottom, int total, int view, int offset);
   void draw_tool_icon(Canvas& c, int cx, int cy, uint8_t kind, uint16_t colour, int s);
   void draw_turn_timer(Canvas& c, const UiModel& m);
+  int chat_hero_avail_h() const;
+  int chat_eq_top() const;
+  std::vector<std::string> chat_tool_info(const ChatBubble& b, size_t i, int s) const;
+  std::string chat_meta_text(const ChatLine& line, i18n::Lang lang) const;
+  void draw_equalizer(Canvas& c, const UiModel& m, int y0, int y1);
   // Round panels: the edge ring (set_ring derives what its pixels need once per frame;
   // paint_ring paints it over rows; update_ring writes and sends only what changed in a
   // rectangle, which comet_box narrows to what a comet's step can change), and the

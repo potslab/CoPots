@@ -41,12 +41,16 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       case State::Pending:  // a quick tap
         if (from_clock_) break;  // Ready came back at touch-down; a tap does nothing else
         if (app_.touch_tap_modes()) {
-          if (static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kLongTapMs)) app_.touch_long_action();
-          else app_.touch_tap_action();
+          if (static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kLongTapMs)) {
+            app_.touch_long_action();
+          } else if (!app_.chat_tool_tap(x0_, y0_)) {
+            app_.touch_tap_action();
+          }
           break;
         }
         // A long press that didn't become TALK (touch_talk off) isn't a tap: it opens nothing on lift.
         if (!app_.touch_presses_talk() && static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kTapMaxMs)) break;
+        if (app_.chat_tool_tap(x0_, y0_)) break;  // tap on a tool icon expands its info, never talks
         if (app_.show_reply_text()) break;  // the caption under the talking face gives way to the text
         if (on_name_) {  // a quick tap on the name opens the grid, or does nothing while it can't
           app_.open_profile_picker();
@@ -60,6 +64,7 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       case State::List: app_.settings_tap(x0_, y0_); break;
       case State::ListDrag: app_.settings_lift(); break;
       case State::HistoryScroll: app_.chat_drag_end(); break;
+      case State::HistoryScrollbar: app_.chat_scrollbar_end(); break;
       case State::Camera: app_.camera_tap(); break;
       case State::Choice:  // a tap picks; a finger that rested on the glass picks nothing
         if (static_cast<int32_t>(now_ms - t0_) < static_cast<int32_t>(kTapMaxMs)) app_.choice_tap(x0_, y0_, now_ms - t0_);
@@ -101,6 +106,12 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
     x0_ = x;
     y0_ = y;
     t0_ = now_ms;
+    // The scrollbar owns its strip: touching it scrolls, never triggers talk/tool taps.
+    if (state_ == State::Pending && !from_clock_ && app_.chat_scrollbar_at(x, y)) {
+      state_ = State::HistoryScrollbar;
+      app_.chat_scrollbar_start(y);
+      return;
+    }
     return;
   }
 
@@ -210,6 +221,7 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
       }
       break;
     case State::HistoryScroll: app_.chat_drag_to(y); break;
+    case State::HistoryScrollbar: app_.chat_scrollbar_drag(y); break;
     case State::Talk:
       if (swiped_down) {
         // Swiping down while holding throws the recording away. A whole CANCEL

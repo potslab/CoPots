@@ -122,6 +122,15 @@ namespace hg::i18n {
   X(WakeTalk,               "Talk from dark screen") \
   X(WakeTalkOn,             "On\n{0} lights the dark screen and records.") \
   X(WakeTalkOff,            "Off\n{0} only lights the dark screen.") \
+  X(WakeWord,              "Wake word") \
+  X(WakeWordValueNone,     "not set") \
+  X(WakeWordValueRecording, "recording") \
+  X(WakeWordValueSet,      "set") \
+  X(WakeWordNone,          "Not set. Tap to record the wake phrase. It works while the cube is idle and connected.") \
+  X(WakeWordRecorded,      "Recorded ({0} ms). Tap to record a new phrase.") \
+  X(WakeWordRecording,     "Recording... say the phrase now ({0}%)") \
+  X(WakeWordTooShort,      "Too quiet or too short. Try again.") \
+  X(WakeWordSaveFailed,    "Could not save the wake word.") \
   X(Animation,             "Animation") \
   X(AnimationOn,            "On\nThe ring and the Updating screen move.") \
   X(AnimationOff,           "Off\nThe ring and the Updating screen stand still.") \
